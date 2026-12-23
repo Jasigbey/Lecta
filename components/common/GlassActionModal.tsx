@@ -5,13 +5,16 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  ActivityIndicator,
   useWindowDimensions,
 } from 'react-native';
+import { LogoSpinner } from './LogoSpinner';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
+import Animated from 'react-native-reanimated';
+import { usePopFromOrigin } from '../../hooks/usePopFromOrigin';
 
+import { PressableScale } from './PressableScale';
 export interface PopoverAnchor {
   x: number;
   y: number;
@@ -92,6 +95,7 @@ export interface GlassActionItem {
   dividerBefore?: boolean;
   loading?: boolean;
   disabled?: boolean;
+  keepOpen?: boolean;
   onPress: () => void | Promise<void>;
 }
 
@@ -131,6 +135,7 @@ export function GlassActionModal({
     16;
 
   const [measuredHeight, setMeasuredHeight] = useState<number>(estimatedHeight);
+  const pop = usePopFromOrigin(visible, anchor);
 
   useEffect(() => {
     if (!visible) {
@@ -138,7 +143,7 @@ export function GlassActionModal({
     }
   }, [visible, estimatedHeight]);
 
-  if (!visible) return null;
+  if (!pop.mounted) return null;
 
   const menuBg = isDarkMode
     ? 'rgba(34, 36, 42, 0.88)'
@@ -165,19 +170,20 @@ export function GlassActionModal({
 
   return (
     <Modal
-      visible={visible}
+      visible={pop.mounted}
       transparent
-      animationType="fade"
+      animationType="none"
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
+        <Animated.View style={[StyleSheet.absoluteFill, pop.backdropStyle]}>
         <BlurView
           intensity={isDarkMode ? 55 : 40}
           tint={isDarkMode ? 'dark' : 'light'}
           blurMethod="dimezisBlurViewSdk31Plus"
           style={StyleSheet.absoluteFill}
         />
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[
             StyleSheet.absoluteFill,
             { backgroundColor: isDarkMode ? 'rgba(0,0,0,0.48)' : 'rgba(15,23,42,0.22)' },
@@ -185,16 +191,20 @@ export function GlassActionModal({
           activeOpacity={1}
           onPress={onClose}
         />
+        </Animated.View>
 
-        <View
+        <Animated.View
+          ref={pop.ref}
           pointerEvents="box-none"
           onLayout={(ev) => {
             const h = ev.nativeEvent.layout.height;
             if (h > 0 && Math.abs(h - measuredHeight) > 2) {
               setMeasuredHeight(h);
             }
+            pop.onLayout();
           }}
           style={[
+            pop.cardStyle,
             pos
               ? [
                   styles.anchoredWrap,
@@ -254,20 +264,22 @@ export function GlassActionModal({
                 {action.dividerBefore && (
                   <View style={[styles.divider, { backgroundColor: dividerColor }]} />
                 )}
-                <TouchableOpacity
+                <PressableScale accessibilityRole="button"
                   style={styles.menuRow}
                   activeOpacity={0.68}
                   disabled={action.disabled || action.loading}
                   onPress={() => {
-                    onClose();
+                    if (!action.keepOpen) {
+                      onClose();
+                    }
                     action.onPress();
                   }}
                 >
                   <View style={styles.menuIconWrap}>
                     {action.loading ? (
-                      <ActivityIndicator
+                      <LogoSpinner
                         size="small"
-                        color={action.destructive ? '#ef4444' : colors.text}
+                        color={action.destructive ? colors.danger : colors.text}
                       />
                     ) : (
                       action.icon
@@ -276,16 +288,16 @@ export function GlassActionModal({
                   <Text
                     style={[
                       styles.menuLabel,
-                      { color: action.destructive ? '#ef4444' : colors.text },
+                      { color: action.destructive ? colors.danger : colors.text },
                     ]}
                   >
                     {action.label}
                   </Text>
-                </TouchableOpacity>
+                </PressableScale>
               </React.Fragment>
             ))}
           </View>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -307,7 +319,7 @@ const styles = StyleSheet.create({
   previewCard: {
     maxWidth: 280,
     minWidth: MENU_WIDTH,
-    borderRadius: 18,
+    borderRadius: 24,
     borderWidth: 1,
     paddingHorizontal: 15,
     paddingVertical: 11,
@@ -325,7 +337,7 @@ const styles = StyleSheet.create({
   },
   menuCard: {
     width: MENU_WIDTH,
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
     overflow: 'hidden',
     paddingVertical: 4,

@@ -158,7 +158,7 @@ export function NewsSwipeNoticeModal({
           />
         ) : null}
 
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[
             StyleSheet.absoluteFill,
             {
@@ -177,7 +177,7 @@ export function NewsSwipeNoticeModal({
             styles.floatingCard,
             {
               backgroundColor: isDarkMode ? '#111111' : '#ffffff',
-              borderColor: isDarkMode ? '#27272a' : '#e2e8f0',
+              borderColor: isDarkMode ? '#26262d' : '#ececef',
               transform: [{ scale: scaleAnim }],
             },
           ]}
@@ -188,8 +188,8 @@ export function NewsSwipeNoticeModal({
               style={[
                 styles.badgePill,
                 {
-                  backgroundColor: isDarkMode ? '#1e293b' : '#eff6ff',
-                  borderColor: isDarkMode ? '#334155' : '#bfdbfe',
+                  backgroundColor: isDarkMode ? '#26262d' : '#f4f4f5',
+                  borderColor: isDarkMode ? '#3f3f46' : '#e5e5e5',
                 },
               ]}
             >
@@ -199,13 +199,13 @@ export function NewsSwipeNoticeModal({
               </Text>
             </View>
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close"
               onPress={onDismiss}
               style={[
                 styles.closeIconBtn,
                 {
-                  backgroundColor: isDarkMode ? '#1c1c1c' : '#f1f5f9',
-                  borderColor: isDarkMode ? '#2c2c2c' : '#e2e8f0',
+                  backgroundColor: isDarkMode ? '#1c1c1c' : '#f4f4f7',
+                  borderColor: isDarkMode ? '#2c2c2c' : '#ececef',
                 },
               ]}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
@@ -232,19 +232,19 @@ export function NewsSwipeNoticeModal({
               Swipe to Read Campus News!
             </Text>
             <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
-              Swipe smoothly from the <Text style={{ fontWeight: '800', color: colors.primary }}>left edge of your screen</Text> anytime to pull out breaking university news, notices, and club events.
+              Swipe smoothly from the <Text style={{ fontWeight: '600', color: colors.primary }}>left edge of your screen</Text> anytime to pull out breaking university news, notices, and club events.
             </Text>
           </View>
 
           {/* Interactive Swipe Button */}
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             activeOpacity={0.9}
             onPress={triggerOpen}
             style={[
               styles.swipeTrack,
               {
-                backgroundColor: isDarkMode ? '#18181b' : '#f1f5f9',
-                borderColor: isDarkMode ? '#27272a' : '#cbd5e1',
+                backgroundColor: isDarkMode ? '#1a1a1f' : '#f4f4f7',
+                borderColor: isDarkMode ? '#26262d' : '#d4d4dc',
               },
             ]}
             onLayout={(e) => {
@@ -257,7 +257,7 @@ export function NewsSwipeNoticeModal({
               <Text
                 style={[
                   styles.swipeTrackText,
-                  { color: isDarkMode ? '#94a3b8' : '#475569' },
+                  { color: isDarkMode ? '#a1a1aa' : '#5f5f6b' },
                 ]}
               >
                 Swipe or tap to open
@@ -280,13 +280,13 @@ export function NewsSwipeNoticeModal({
               ]}
               {...panResponder.panHandlers}
             >
-              <ArrowRight size={20} color="#ffffff" strokeWidth={2.5} />
+              <ArrowRight size={20} color={colors.onPrimary} strokeWidth={2.5} />
             </Animated.View>
           </TouchableOpacity>
 
           {/* Quick tap button & dismiss link */}
           <View style={styles.footerRow}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.secondaryDismissBtn}
               onPress={onDismiss}
               activeOpacity={0.7}
@@ -340,8 +340,8 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.6,
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
   closeIconBtn: {
     width: 32,
@@ -366,7 +366,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     fontSize: 20,
-    fontWeight: '800',
+    fontWeight: '600',
     letterSpacing: -0.4,
     marginBottom: 8,
     textAlign: 'center',

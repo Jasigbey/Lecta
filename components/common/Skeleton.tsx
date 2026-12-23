@@ -50,7 +50,7 @@ export function Skeleton({
     return () => animation.stop();
   }, [opacityAnim]);
 
-  const defaultColor = color || (isDarkMode ? '#1c1c1e' : '#e2e8f0');
+  const defaultColor = color || (isDarkMode ? '#1c1c1e' : '#ececef');
 
   return (
     <Animated.View
@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 12,
-    borderRadius: 16,
+    borderRadius: 24,
     borderWidth: 1,
     gap: 12,
   },
@@ -317,7 +317,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   courseGroupCard: {
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
     overflow: 'hidden',
   },
@@ -342,7 +342,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   announcementCard: {
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
     padding: 16,
   },
@@ -366,7 +366,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 14,
-    borderRadius: 16,
+    borderRadius: 24,
     borderWidth: 1,
   },
   chatContainer: {

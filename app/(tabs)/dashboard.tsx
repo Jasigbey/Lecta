@@ -8,7 +8,6 @@ import {
   Image,
   StyleSheet,
   StatusBar,
-  ActivityIndicator,
   PanResponder,
   Dimensions,
   Animated,
@@ -17,7 +16,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { safeStorage } from '../../lib/storage';
 import { openInAppFile } from '../../lib/file-viewer';
-import { useTheme } from '../../context/ThemeContext';
+import { useTheme, softCardStyle } from '../../context/ThemeContext';
+import { useTour } from '../../context/TourContext';
+import { getNextFirstRunRoute } from '../../lib/first-run';
+import { EMPTY_STATS, fetchMyStudyStats } from '../../lib/study';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import {
@@ -27,23 +29,27 @@ import {
 import { NewsDrawer } from '../../components/news/NewsDrawer';
 import { NewsSwipeNoticeModal } from '../../components/news/NewsSwipeNoticeModal';
 import { IosSquircleIcon, SquircleIconName } from '../../components/common/IosSquircleIcon';
+import { Emoji3D, Emoji3DName } from '../../components/common/Emoji3D';
 import {
   Bell,
-  Calendar as CalendarIcon,
-  FileText,
   ChevronRight,
   CheckCircle2,
-  Megaphone,
   ShieldCheck,
   AlertCircle,
   Pin,
-  Newspaper,
   Paperclip,
   GraduationCap,
   KeyRound,
   Sparkles,
 } from 'lucide-react-native';
 import { ClassAccessModal } from '../../components/common/ClassAccessModal';
+import { DefaultPersonAvatar } from '../../components/common/DefaultPersonAvatar';
+import { OnboardingTips } from '../../components/common/OnboardingTips';
+import { HeaderButton } from '../../components/common/HeaderButton';
+import { styles } from '../../styles/dashboard.styles';
+import { PressableScale } from '../../components/common/PressableScale';
+import Reanimated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
+import { UpNextCountdownRing, UpNextRingState } from '../../components/dashboard/UpNextCountdownRing';
 
 const getDynamicDashboardWeek = () => {
   const now = new Date();
@@ -93,17 +99,17 @@ const formatRelativeTime = (dateStr: string): string => {
 };
 
 const FILE_TYPE_COLORS: Record<string, { color: string; bgColor: string }> = {
-  pdf:  { color: '#ef4444', bgColor: '#fef2f2' },
-  pptx: { color: '#f59e0b', bgColor: '#fffbeb' },
-  ppt:  { color: '#f59e0b', bgColor: '#fffbeb' },
-  docx: { color: '#2563eb', bgColor: '#eff6ff' },
-  doc:  { color: '#2563eb', bgColor: '#eff6ff' },
-  zip:  { color: '#7c3aed', bgColor: '#f3e8ff' },
+  pdf:  { color: '#0a0a0a', bgColor: '#e5e5e5' },
+  pptx: { color: '#404040', bgColor: '#f4f4f5' },
+  ppt:  { color: '#404040', bgColor: '#f4f4f5' },
+  docx: { color: '#171717', bgColor: '#f4f4f5' },
+  doc:  { color: '#171717', bgColor: '#f4f4f5' },
+  zip:  { color: '#262626', bgColor: '#f4f4f5' },
 };
 
 const getFileColors = (url: string) => {
   const ext = url?.split('.').pop()?.toLowerCase() || 'pdf';
-  return FILE_TYPE_COLORS[ext] || { color: '#2563eb', bgColor: '#eff6ff' };
+  return FILE_TYPE_COLORS[ext] || { color: '#171717', bgColor: '#f4f4f5' };
 };
 
 const getRecentFileSquircleName = (url: string): SquircleIconName => {
@@ -137,11 +143,18 @@ interface UpcomingBannerEvent {
   subtitle: string;
   isTomorrow: boolean;
   targetRoute: string;
+  /** Lecture timing, used by the "Up next" countdown ring */
+  startMinutes?: number;
+  endMinutes?: number;
+  /** 0 = today, 1 = tomorrow, ... */
+  dayOffset?: number;
+  dayLabel?: string;
 }
 
 interface AnnouncementPreviewItem {
   id: string;
   title: string;
+  body?: string;
   category?: string;
   priority?: string;
   pinned?: boolean;
@@ -187,7 +200,7 @@ async function fetchRecentFilesQuery(): Promise<RecentFile[]> {
 async function fetchAnnouncementsQuery(userId?: string): Promise<{ preview: AnnouncementPreviewItem[]; unreadCount: number }> {
   const { data, error } = await supabase
     .from('announcements')
-    .select('id, title, category, priority, pinned, created_at, attachment_url')
+    .select('id, title, body, category, priority, pinned, created_at, attachment_url')
     .order('pinned', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(10);
@@ -210,6 +223,7 @@ async function fetchAnnouncementsQuery(userId?: string): Promise<{ preview: Anno
     preview: data.slice(0, 2).map((a: any) => ({
       id: a.id,
       title: a.title || 'Untitled Notice',
+      body: typeof a.body === 'string' ? a.body.replace(/\s+/g, ' ').trim() : '',
       category: a.category || 'NOTICE',
       priority: a.priority || 'MEDIUM',
       pinned: !!a.pinned,
@@ -270,11 +284,25 @@ async function fetchUpcomingEventsQuery(): Promise<{ nextLecture: UpcomingBanner
   const eventsList = ttData || [];
   let nextLecture: UpcomingBannerEvent | null = null;
 
-  const buildLecture = (e: any, category: string, isTomorrow: boolean): UpcomingBannerEvent => {
+  const buildLecture = (e: any, category: string, dayOffset: number, dayLabel: string): UpcomingBannerEvent => {
     let title = e.courses?.title || 'Class';
     let location = e.venue || 'TBA';
     if (e.venue?.includes(' • ')) { [title, location] = e.venue.split(' • '); }
-    return { type: 'lecture', category, title, subtitle: `${location} • ${e.start_time}`, isTomorrow, targetRoute: '/timetable' };
+    const timeRange = e.end_time ? `${e.start_time} – ${e.end_time}` : e.start_time;
+    const startMinutes = parseTimeToMinutes(e.start_time);
+    const endMinutes = e.end_time ? parseTimeToMinutes(e.end_time) : startMinutes + 60;
+    return {
+      type: 'lecture',
+      category,
+      title,
+      subtitle: `${location} • ${timeRange}`,
+      isTomorrow: dayOffset === 1,
+      targetRoute: '/timetable',
+      startMinutes,
+      endMinutes,
+      dayOffset,
+      dayLabel,
+    };
   };
 
   if (currentMinutes < 1200) {
@@ -282,14 +310,14 @@ async function fetchUpcomingEventsQuery(): Promise<{ nextLecture: UpcomingBanner
       .filter((e: any) => e.day_of_week === todayCode)
       .filter((e: any) => parseTimeToMinutes(e.end_time || e.start_time) > currentMinutes || parseTimeToMinutes(e.start_time) >= currentMinutes)
       .sort((a: any, b: any) => parseTimeToMinutes(a.start_time) - parseTimeToMinutes(b.start_time));
-    if (remaining.length > 0) nextLecture = buildLecture(remaining[0], 'NEXT LECTURE', false);
+    if (remaining.length > 0) nextLecture = buildLecture(remaining[0], 'UP NEXT', 0, 'TODAY');
   }
 
   if (!nextLecture) {
     const tomorrowEvents = eventsList
       .filter((e: any) => e.day_of_week === tomorrowCode)
       .sort((a: any, b: any) => parseTimeToMinutes(a.start_time) - parseTimeToMinutes(b.start_time));
-    if (tomorrowEvents.length > 0) nextLecture = buildLecture(tomorrowEvents[0], 'NEXT LECTURE • TOMORROW', true);
+    if (tomorrowEvents.length > 0) nextLecture = buildLecture(tomorrowEvents[0], 'UP NEXT • TOMORROW', 1, 'TMRW');
   }
 
   if (!nextLecture) {
@@ -302,7 +330,7 @@ async function fetchUpcomingEventsQuery(): Promise<{ nextLecture: UpcomingBanner
         .sort((a: any, b: any) => parseTimeToMinutes(a.start_time) - parseTimeToMinutes(b.start_time));
       if (future.length > 0) {
         const dayLabel = futureDate.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase();
-        nextLecture = buildLecture(future[0], `NEXT LECTURE • ${dayLabel}`, false);
+        nextLecture = buildLecture(future[0], `UP NEXT • ${dayLabel}`, offset, dayLabel);
         break;
       }
     }
@@ -319,14 +347,35 @@ async function fetchUpcomingEventsQuery(): Promise<{ nextLecture: UpcomingBanner
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
+// Staggered entrance for the home sections (plays once when the screen first mounts).
+const enter = (index: number) =>
+  FadeInDown.delay(index * 70).duration(340).reduceMotion(ReduceMotion.System);
+
 export default function DashboardScreen() {
   const dashboardWeek = getDynamicDashboardWeek();
   const daysData = dashboardWeek.days;
 
   const { colors, isDarkMode } = useTheme();
-  const monoBg = isDarkMode ? '#ffffff' : '#000000';
-  const monoFg = isDarkMode ? '#000000' : '#ffffff';
-  const { role, user } = useAuth();
+  const { role, user, logout } = useAuth();
+  const { tourTarget } = useTour();
+  const scrollRef = useRef<any>(null);
+  const scrollOffset = useRef(0);
+  const scrollHost = React.useMemo(() => ({ ref: scrollRef, offset: scrollOffset }), []);
+
+  // First-run flow: Terms & privacy → notification permission (each shown once).
+  React.useEffect(() => {
+    if (!user?.id) return;
+    let alive = true;
+    const t = setTimeout(() => {
+      getNextFirstRunRoute().then((route) => {
+        if (alive && route) router.push(route);
+      });
+    }, 400);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [user?.id]);
   const queryClient = useQueryClient();
 
   const hasJoinedClass = !!(user?.user_metadata?.cohort_code || user?.user_metadata?.class_joined);
@@ -448,6 +497,22 @@ export default function DashboardScreen() {
     })
   ).current;
 
+  // ── User Profile Avatar for Header Button ───────────────────────
+  const { data: userProfile } = useQuery({
+    queryKey: ['profile', user?.id],
+    queryFn: async () => {
+      if (!user?.id) return null;
+      const { data } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle();
+      return data;
+    },
+    enabled: !!user?.id,
+    staleTime: 1000 * 60 * 3,
+  });
+
   // ── TanStack Query hooks (Empty until user signs into a class) ───
   const { data: recentFiles = [], isLoading: loadingFiles } = useQuery({
     queryKey: ['recentFiles', hasJoinedClass],
@@ -469,8 +534,61 @@ export default function DashboardScreen() {
     staleTime: 1000 * 60,
     enabled: hasJoinedClass,
   });
+  const { data: studyStats = EMPTY_STATS } = useQuery({
+    queryKey: ['studyStats'],
+    queryFn: fetchMyStudyStats,
+    staleTime: 1000 * 60,
+    retry: false,
+  });
   const nextLecture = hasJoinedClass ? (upcomingData?.nextLecture ?? null) : null;
   const nextExamEvent = hasJoinedClass ? (upcomingData?.nextExam ?? null) : null;
+
+  // ── Live clock for the "Up next" countdown ring ─────────────────
+  const [nowTick, setNowTick] = useState(() => new Date());
+  const hasTimedLecture = nextLecture?.startMinutes !== undefined;
+  React.useEffect(() => {
+    if (!hasTimedLecture) return;
+    const id = setInterval(() => setNowTick(new Date()), 30 * 1000);
+    return () => clearInterval(id);
+  }, [hasTimedLecture]);
+
+  const upNextRing = React.useMemo((): UpNextRingState | null => {
+    if (!nextLecture || nextLecture.startMinutes === undefined) return null;
+    const { startMinutes, endMinutes = startMinutes + 60, dayOffset = 0, dayLabel = '' } = nextLecture;
+    if (dayOffset > 0) return { kind: 'later', dayLabel };
+    const nowMinutes = nowTick.getHours() * 60 + nowTick.getMinutes();
+    if (nowMinutes < startMinutes) return { kind: 'upcoming', minutesUntil: startMinutes - nowMinutes };
+    if (nowMinutes < endMinutes) {
+      const duration = Math.max(1, endMinutes - startMinutes);
+      return { kind: 'live', minutesLeft: endMinutes - nowMinutes, progress: (nowMinutes - startMinutes) / duration };
+    }
+    return null; // class has ended — data is refetched below
+  }, [nextLecture, nowTick]);
+
+  // When today's shown lecture finishes, pull the next one
+  const lectureEnded =
+    !!nextLecture &&
+    nextLecture.startMinutes !== undefined &&
+    (nextLecture.dayOffset ?? 0) === 0 &&
+    upNextRing === null;
+  React.useEffect(() => {
+    if (lectureEnded) queryClient.invalidateQueries({ queryKey: ['upcomingEvents'] });
+  }, [lectureEnded, queryClient]);
+
+  const lectureCategory = upNextRing?.kind === 'live' ? 'HAPPENING NOW' : nextLecture?.category;
+
+  // Calm palette: soft off-white canvas, borderless white cards that float on a
+  // diffused shadow, and a single pastel hero. No hard black blocks.
+  const hour = nowTick.getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const todayIndex = daysData.findIndex((d) => d.isSelected);
+  const softCard = softCardStyle(colors, isDarkMode);
+  // File icons stay black-and-white (inverted in dark mode).
+  const monoBg = isDarkMode ? '#ffffff' : '#000000';
+  const monoFg = isDarkMode ? '#000000' : '#ffffff';
+  const heroAccent = colors.lavenderText;
+  const heroSoft = isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.6)';
+  const annSoft = isDarkMode ? 'rgba(255,255,255,0.04)' : '#f6f6f8';
 
   // Refetch time-sensitive data on focus only if stale or invalidated
   useFocusEffect(
@@ -488,8 +606,8 @@ export default function DashboardScreen() {
         url: file.file_url,
         name: file.name,
         courseCode: file.courseCode || 'COURSE',
-        courseColor: file.color || '#2563eb',
-        courseBgColor: file.bgColor || '#eff6ff',
+        courseColor: file.color || '#171717',
+        courseBgColor: file.bgColor || '#f4f4f5',
         size: file.size,
       },
     });
@@ -503,144 +621,168 @@ export default function DashboardScreen() {
     >
       <StatusBar barStyle={colors.statusBar} />
 
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
+      <OnboardingTips />
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scrollView}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          scrollOffset.current = e.nativeEvent.contentOffset.y;
+        }}
+      >
         <View style={styles.content}>
-          {/* Header */}
+          <Reanimated.View entering={enter(0)}>
+          {/* Header: soft pill · centered greeting · soft pill */}
           <View style={styles.header}>
-            <View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>WELCOME BACK</Text>
-                {role === 'rep' && (
-                  <View style={styles.repBadgeSm}>
-                    <ShieldCheck size={12} color="#ffffff" />
-                    <Text style={styles.repBadgeTextSm}>Rep</Text>
-                  </View>
-                )}
-              </View>
-              <View style={styles.headerTitleRow}>
-                <Text style={[styles.headerTitleBold, { color: colors.text }]}>Today's </Text>
-                <Text style={[styles.headerTitleBold, { color: colors.text }]}>Overview</Text>
-              </View>
+            <View ref={tourTarget('dash.practice', scrollHost)} collapsable={false}>
+              <HeaderButton
+                accessibilityLabel={
+                  studyStats.streak > 0
+                    ? `Daily practice, ${studyStats.streak}-day streak`
+                    : 'Daily practice'
+                }
+                style={[styles.headerPill, styles.headerPillWide, { gap: 6, paddingRight: 14 }, softCard]}
+                onPress={() => router.push('/study')}
+              >
+                <Emoji3D name="fire" size={20} />
+                <Text
+                  style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}
+                  numberOfLines={1}
+                >
+                  {studyStats.streak > 0
+                    ? `${studyStats.streak} ${studyStats.streak === 1 ? 'day' : 'days'}`
+                    : 'Practice'}
+                </Text>
+              </HeaderButton>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <TouchableOpacity
-                style={[styles.notificationBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-                activeOpacity={0.7}
-                onPress={handleOpenNews}
-              >
-                <Newspaper size={19} color={colors.text} />
-              </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[styles.notificationBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-                activeOpacity={0.7}
-                onPress={() => router.push('/notifications')}
+            <View style={styles.headerCenter}>
+              <Text
+                style={[styles.greetingText, { color: colors.text }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
               >
-                <Bell size={20} color={colors.text} />
-                {unreadAnnouncementsCount > 0 && <View style={styles.notificationBadge} />}
+                {greeting}
+              </Text>
+              {role === 'rep' && (
+                <View style={[styles.repBadgeSm, { backgroundColor: colors.lavender }]}>
+                  <ShieldCheck size={11} color={colors.lavenderText} />
+                  <Text style={[styles.repBadgeTextSm, { color: colors.lavenderText }]}>Course Rep</Text>
+                </View>
+              )}
+            </View>
+
+            <View style={[styles.headerPill, styles.headerPillWide, softCard]}>
+              <TouchableOpacity accessibilityRole="button"
+                style={styles.headerPillIcon}
+                activeOpacity={0.6}
+                onPress={() => router.push('/notifications')}
+                accessibilityLabel="Notifications"
+              >
+                <Bell size={19} color={colors.text} strokeWidth={2} />
+                {unreadAnnouncementsCount > 0 && (
+                  <View style={[styles.notificationBadge, { backgroundColor: colors.lavenderText, borderColor: colors.card }]} />
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button"
+                style={styles.headerAvatar}
+                activeOpacity={0.75}
+                onPress={() => router.push('/profile')}
+                accessibilityLabel="Profile"
+              >
+                {userProfile?.avatar_url ? (
+                  <Image
+                    source={{ uri: userProfile.avatar_url }}
+                    style={{ width: 34, height: 34, borderRadius: 17 }}
+                  />
+                ) : (
+                  <DefaultPersonAvatar size={34} isDarkMode={isDarkMode} />
+                )}
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* Date Selector Strip (Inspired by Top Calendar Bar) */}
-          <View style={styles.dateStripContainer}>
-            <View style={[styles.daysRow, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              {daysData.map((item) => {
-                const isSelected = item.isSelected;
-                return (
-                  <View
-                    key={item.date}
+          </Reanimated.View>
+          <Reanimated.View entering={enter(1)}>
+          {/* Week strip: airy, no container, today lifted in a soft pill */}
+          <TouchableOpacity
+            ref={tourTarget('dash.week', scrollHost)}
+            accessibilityRole="button"
+            accessibilityLabel="Open calendar"
+            activeOpacity={0.85}
+            onPress={() => router.push('/calendar')}
+            style={styles.weekRow}
+          >
+            {daysData.map((item, i) => {
+              const isToday = item.isSelected;
+              const isPast = i < todayIndex;
+              const dim = !isToday && !isPast;
+              return (
+                <View
+                  key={item.date}
+                  style={[styles.weekDay, isToday && [styles.weekDayToday, softCard]]}
+                >
+                  <Text
                     style={[
-                      styles.dayCard,
-                      isSelected && [styles.dayCardSelected, { backgroundColor: colors.primary, borderColor: colors.primary }],
+                      styles.weekDayLabel,
+                      { color: dim ? colors.textMuted : colors.textSecondary },
+                      isToday && { color: colors.text, fontWeight: '700' },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.dayText,
-                        { color: colors.text },
-                        isSelected && [styles.dayTextSelected, { color: '#ffffff' }],
-                      ]}
-                    >
-                      {item.day}
-                    </Text>
-                    {item.hasStar && !isSelected && (
-                      <View style={[styles.starIndicator, { backgroundColor: colors.primary }]} />
-                    )}
-                    <View
-                      style={[
-                        styles.dateCircle,
-                        isSelected && [
-                          styles.dateCircleSelected,
-                          { backgroundColor: 'rgba(255,255,255,0.25)' },
-                        ],
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.dateText,
-                          { color: colors.text },
-                          isSelected && [styles.dateTextSelected, { color: '#ffffff' }],
-                        ]}
-                      >
-                        {item.date}
+                    {item.day.charAt(0) + item.day.slice(1, 2).toLowerCase()}
+                  </Text>
+                  {isToday ? (
+                    <View style={[styles.weekTodayDot, { backgroundColor: colors.text }]}>
+                      <Text style={[styles.weekTodayDotText, { color: colors.card }]}>
+                        {Number(item.date)}
                       </Text>
                     </View>
-                  </View>
-                );
-              })}
-            </View>
+                  ) : (
+                    <Text
+                      style={[
+                        styles.weekDayDate,
+                        { color: dim ? colors.textMuted : colors.textSecondary },
+                      ]}
+                    >
+                      {Number(item.date)}
+                    </Text>
+                  )}
+                </View>
+              );
+            })}
+          </TouchableOpacity>
 
-            {/* Month Badge Button */}
-            <TouchableOpacity style={[styles.monthBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]} activeOpacity={0.8}>
-              <CalendarIcon size={20} color={colors.primary} />
-              <Text style={[styles.monthText, { color: colors.text }]}>{dashboardWeek.monthLabel}</Text>
-            </TouchableOpacity>
-          </View>
-
+          </Reanimated.View>
           {/* ── EMPTY CLASSROOM PROMPT: If user has not joined a class yet ── */}
           {!hasJoinedClass && (
-            <View
-              style={[
-                styles.emptyClassCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: isDarkMode ? '#2563eb60' : '#bfdbfe',
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.emptyClassIconWrap,
-                  {
-                    backgroundColor: isDarkMode ? '#1e3a8a35' : '#eff6ff',
-                    borderColor: isDarkMode ? '#3b82f660' : '#bfdbfe',
-                  },
-                ]}
-              >
-                <GraduationCap size={32} color={colors.primary} />
+            <View style={[styles.emptyClassCard, { backgroundColor: colors.lavender }]}>
+              <View style={[styles.emptyClassIconWrap, { backgroundColor: heroSoft }]}>
+                <GraduationCap size={26} color={colors.lavenderText} />
               </View>
 
               <Text style={[styles.emptyClassTitle, { color: colors.text }]}>
-                No Classroom Joined
+                Get started with Lecta
               </Text>
-              <Text style={[styles.emptyClassSub, { color: colors.textSecondary }]}>
-                Your app is currently empty. Enter the access code provided by your Course Rep or Department Administrator to access your timetable, courses, announcements, and study files.
+              <Text style={[styles.emptyClassSub, { color: colors.lavenderText }]}>
+                Enter the class code from your Course Rep to unlock your timetable, notices and study files.
               </Text>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.emptyClassBtn, { backgroundColor: colors.primary }]}
                 activeOpacity={0.85}
                 onPress={() => setClassModalVisible(true)}
               >
-                <KeyRound size={16} color="#ffffff" style={{ marginRight: 8 }} />
-                <Text style={styles.emptyClassBtnText}>Enter Class Access Code</Text>
+                <KeyRound size={15} color={colors.onPrimary} style={{ marginRight: 8 }} />
+                <Text style={[styles.emptyClassBtnText, { color: colors.onPrimary }]}>Enter class code</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={{ marginTop: 14, padding: 6 }}
                 onPress={async () => {
-                  await supabase.auth.signOut();
+                  await logout();
+                  queryClient.clear();
                   router.replace('/login');
                 }}
               >
@@ -653,96 +795,159 @@ export default function DashboardScreen() {
 
           {/* ── COURSE REP CONTROL CENTER ── */}
           {role === 'rep' && (
-            <View style={[styles.repControlCenter, { backgroundColor: colors.primary, shadowColor: colors.primary }]}>
-              {/* Abstract decorative shapes */}
-              <View style={[styles.repBgShape, { top: -20, right: -20, backgroundColor: '#ffffff', opacity: 0.12 }]} />
-              <View style={[styles.repBgShape, { bottom: -30, left: -10, backgroundColor: '#ffffff', opacity: 0.08 }]} />
-              
+            <View style={[styles.repControlCenter, softCard]}>
               <View style={styles.repControlHeader}>
-                <View style={styles.repControlTitleRow}>
-                  <ShieldCheck size={20} color={'#ffffff'} />
-                  <Text style={[styles.repControlTitle, { color: '#ffffff' }]}>COURSE REP PORTAL</Text>
+                <View style={[styles.repHeaderIcon, { backgroundColor: colors.mint }]}>
+                  <Emoji3D name="gradcap" size={18} />
                 </View>
-                <Text style={[styles.repControlSubtitle, { color: '#ffffff', opacity: 0.85 }]}>Manage classes & announcements</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.repControlTitle, { color: colors.text }]}>Course Rep tools</Text>
+                  <Text style={[styles.repControlSubtitle, { color: colors.textMuted }]}>
+                    Post to your class and keep things up to date
+                  </Text>
+                </View>
               </View>
-              
+
               <View style={styles.repActionRow}>
-                <TouchableOpacity
-                  style={styles.repActionBtn}
-                  onPress={() => router.push('/create-announcement')}
-                  activeOpacity={0.8}
-                >
-                  <View style={[styles.repActionIconBg, { backgroundColor: '#ffffff' }]}>
-                    <Megaphone size={20} color={colors.primary} />
-                  </View>
-                  <Text style={[styles.repActionText, { color: '#ffffff' }]}>Announce</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.repActionBtn}
-                  onPress={() => router.push('/upload-material')}
-                  activeOpacity={0.8}
-                >
-                  <View style={[styles.repActionIconBg, { backgroundColor: '#ffffff' }]}>
-                    <FileText size={20} color={colors.primary} />
-                  </View>
-                  <Text style={[styles.repActionText, { color: '#ffffff' }]}>Upload</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.repActionBtn}
-                  onPress={() => router.push('/edit-timetable')}
-                  activeOpacity={0.8}
-                >
-                  <View style={[styles.repActionIconBg, { backgroundColor: '#ffffff' }]}>
-                    <CalendarIcon size={20} color={colors.primary} />
-                  </View>
-                  <Text style={[styles.repActionText, { color: '#ffffff' }]}>Schedule</Text>
-                </TouchableOpacity>
+                {([
+                  { label: 'Announce', emoji: 'logo', route: '/create-announcement', bg: colors.peach },
+                  { label: 'Upload', emoji: 'folderBlue', route: '/upload-material', bg: colors.lavender },
+                  { label: 'Schedule', emoji: 'calendar', route: '/edit-timetable', bg: colors.mint },
+                ] as { label: string; emoji: Emoji3DName | 'logo'; route: string; bg: string }[]).map((a) => {
+                  return (
+                    <PressableScale
+                      key={a.label}
+                      accessibilityRole="button"
+                      style={[styles.repActionBtn, { backgroundColor: isDarkMode ? 'rgba(255,255,255,0.05)' : '#f6f6f8' }]}
+                      onPress={() => router.push(a.route as any)}
+                      activeOpacity={0.85}
+                    >
+                      <View style={[styles.repActionIconBg, { backgroundColor: a.bg, overflow: 'hidden' }]}>
+                        {a.emoji === 'logo' ? (
+                          <Image
+                            source={require('../../assets/icon.png')}
+                            style={{ width: 46, height: 46 }}
+                            resizeMode="cover"
+                            accessibilityIgnoresInvertColors
+                          />
+                        ) : (
+                          <Emoji3D name={a.emoji} size={22} />
+                        )}
+                      </View>
+                      <Text style={[styles.repActionText, { color: colors.text }]}>{a.label}</Text>
+                    </PressableScale>
+                  );
+                })}
               </View>
             </View>
           )}
 
+          <Reanimated.View entering={enter(2)}>
+          {/* Expanded Upcoming Schedule Container */}
+          {(nextLecture || nextExamEvent) && (
+            <View ref={tourTarget('dash.upnext', scrollHost)} collapsable={false} style={[styles.expandedEventsContainer, { backgroundColor: colors.lavender }]}>
+              {/* Next Lecture Row */}
+              {nextLecture && (
+                <PressableScale accessibilityRole="button"
+                  style={styles.eventRowItem}
+                  activeOpacity={0.85}
+                  onPress={() => router.push('/timetable')}
+                >
+                  {upNextRing ? (
+                    <UpNextCountdownRing state={upNextRing} color={colors.text} arcColor={heroAccent} mutedColor={heroSoft} />
+                  ) : (
+                    <IosSquircleIcon
+                      name="timetable"
+                      size={40}
+                      color={heroSoft}
+                      iconColor={colors.lavenderText}
+                    />
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      {upNextRing?.kind === 'live' && <View style={[styles.itemUnreadDot, { marginRight: 0, backgroundColor: heroAccent }]} />}
+                      <Text style={[styles.eventRowCategoryLecture, { color: heroAccent }]}>{lectureCategory}</Text>
+                    </View>
+                    <Text style={[styles.eventRowTitle, { color: colors.text }]} numberOfLines={1}>{nextLecture.title}</Text>
+                    <Text style={[styles.eventRowSubtitleLecture, { color: colors.lavenderText }]} numberOfLines={1}>{nextLecture.subtitle}</Text>
+                  </View>
+                  <View style={[styles.eventChevronBg, { backgroundColor: heroSoft }]}>
+                    <ChevronRight size={18} color={colors.lavenderText} />
+                  </View>
+                </PressableScale>
+              )}
+
+              {/* Divider if both exist */}
+              {nextLecture && nextExamEvent && (
+                <View style={[styles.eventRowDivider, { backgroundColor: heroSoft }]} />
+              )}
+
+              {/* Next Exam Row */}
+              {nextExamEvent && (
+                <PressableScale accessibilityRole="button"
+                  style={styles.eventRowItem}
+                  activeOpacity={0.85}
+                  onPress={() => router.push('/calendar')}
+                >
+                  <IosSquircleIcon
+                    name="alert"
+                    size={40}
+                    color={heroSoft}
+                    iconColor={colors.lavenderText}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.eventRowCategoryExam, { color: heroAccent }]}>{nextExamEvent.category}</Text>
+                    <Text style={[styles.eventRowTitle, { color: colors.text }]} numberOfLines={1}>{nextExamEvent.title}</Text>
+                    <Text style={[styles.eventRowSubtitleExam, { color: colors.lavenderText }]} numberOfLines={1}>{nextExamEvent.subtitle}</Text>
+                  </View>
+                  <View style={[styles.eventChevronBg, { backgroundColor: heroSoft }]}>
+                    <ChevronRight size={18} color={colors.lavenderText} />
+                  </View>
+                </PressableScale>
+              )}
+            </View>
+          )}
+
+          </Reanimated.View>
+          <Reanimated.View entering={enter(3)}>
           {/* Announcements Card */}
-          <View
-            style={[
-              styles.announcementCard,
-              {
-                backgroundColor: colors.primary,
-                shadowColor: colors.primary,
-              },
-            ]}
-          >
+          <View ref={tourTarget('dash.notices', scrollHost)} collapsable={false} style={[styles.announcementCard, softCard]}>
+
             {/* Header row */}
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.announcementCardHeader}
               activeOpacity={0.8}
               onPress={() => router.push('/announcements')}
             >
-              <View style={styles.announcementIconBg}>
-                <Megaphone size={18} color={colors.primary} />
+              <View style={[styles.announcementIconBg, { backgroundColor: colors.peach, overflow: 'hidden' }]}>
+                <Image
+                  source={require('../../assets/icon.png')}
+                  style={{ width: 42, height: 42 }}
+                  resizeMode="cover"
+                  accessibilityIgnoresInvertColors
+                />
               </View>
 
               <View style={{ flex: 1 }}>
-                <Text style={styles.announcementCardLabel}>
+                <Text style={[styles.announcementCardLabel, { color: colors.textSecondary }]}>
                   NOTICE BOARD
                 </Text>
-                <Text style={styles.announcementCardTitle}>
+                <Text style={[styles.announcementCardTitle, { color: colors.text }]}>
                   Announcements
                 </Text>
               </View>
 
               {unreadAnnouncementsCount > 0 ? (
-                <View style={styles.announcementBadgePill}>
-                  <View style={styles.unreadPulseDot} />
-                  <Text style={styles.announcementBadgeText}>
-                    {unreadAnnouncementsCount} NEW
+                <View style={[styles.announcementBadgePill, { backgroundColor: colors.lavender }]}>
+                  <View style={[styles.unreadPulseDot, { backgroundColor: heroAccent }]} />
+                  <Text style={[styles.announcementBadgeText, { color: colors.lavenderText }]}>
+                    {unreadAnnouncementsCount} new
                   </Text>
                 </View>
               ) : (
-                <View style={styles.announcementCaughtUpPill}>
-                  <CheckCircle2 size={11} color="#ffffff" />
-                  <Text style={styles.caughtUpText}>All Caught Up</Text>
+                <View style={[styles.announcementCaughtUpPill, { backgroundColor: colors.mint }]}>
+                  <CheckCircle2 size={11} color={colors.mintText} />
+                  <Text style={[styles.caughtUpText, { color: colors.mintText }]}>All caught up</Text>
                 </View>
               )}
             </TouchableOpacity>
@@ -751,12 +956,12 @@ export default function DashboardScreen() {
             {loadingAnnouncements ? (
               <DashboardAnnouncementsSkeleton count={2} />
             ) : announcementsPreview.length === 0 ? (
-              <View style={styles.announcementEmptyBox}>
-                <CheckCircle2 size={24} color="#ffffff" style={{ marginBottom: 6 }} />
-                <Text style={styles.emptyNoticeTitle}>
+              <View style={[styles.announcementEmptyBox, { backgroundColor: annSoft }]}>
+                <CheckCircle2 size={22} color={colors.textMuted} style={{ marginBottom: 6 }} />
+                <Text style={[styles.emptyNoticeTitle, { color: colors.text }]}>
                   No active notices
                 </Text>
-                <Text style={styles.emptyNoticeSubtitle}>
+                <Text style={[styles.emptyNoticeSubtitle, { color: colors.textSecondary }]}>
                   Your course rep will post important announcements here.
                 </Text>
               </View>
@@ -767,9 +972,9 @@ export default function DashboardScreen() {
                   const isUrgent = item.priority === 'HIGH';
 
                   return (
-                    <TouchableOpacity
+                    <PressableScale accessibilityRole="button"
                       key={item.id ? `${item.id}-${idx}` : `announcement-${idx}`}
-                      style={styles.announcementItemCard}
+                      style={[styles.announcementItemCard, { backgroundColor: annSoft }]}
                       activeOpacity={0.78}
                       onPress={() => router.push('/announcements')}
                     >
@@ -777,22 +982,22 @@ export default function DashboardScreen() {
                         {/* Tag Pill */}
                         <View style={styles.itemTagRow}>
                           {isPinned ? (
-                            <View style={styles.itemTagPillPinned}>
-                              <Pin size={10} color="#fbbf24" />
-                              <Text style={styles.itemTagTextPinned}>
+                            <View style={[styles.itemTagPillPinned, { backgroundColor: colors.lavender }]}>
+                              <Pin size={10} color={colors.lavenderText} />
+                              <Text style={[styles.itemTagTextPinned, { color: colors.lavenderText }]}>
                                 PINNED
                               </Text>
                             </View>
                           ) : isUrgent ? (
-                            <View style={styles.itemTagPillUrgent}>
-                              <AlertCircle size={10} color="#ffffff" />
-                              <Text style={styles.itemTagTextUrgent}>
+                            <View style={[styles.itemTagPillUrgent, { backgroundColor: colors.peach }]}>
+                              <AlertCircle size={10} color={colors.peachText} />
+                              <Text style={[styles.itemTagTextUrgent, { color: colors.peachText }]}>
                                 URGENT
                               </Text>
                             </View>
                           ) : (
-                            <View style={styles.itemTagPillNormal}>
-                              <Text style={styles.itemTagTextNormal}>
+                            <View style={[styles.itemTagPillNormal, { backgroundColor: colors.card }]}>
+                              <Text style={[styles.itemTagTextNormal, { color: colors.textSecondary }]}>
                                 {item.category || 'NOTICE'}
                               </Text>
                             </View>
@@ -802,31 +1007,41 @@ export default function DashboardScreen() {
                         {/* Right: Unread Dot + Attachment + Time */}
                         <View style={styles.itemRightMeta}>
                           {item.attachment_url && (
-                            <Paperclip size={11} color="#ffffff" style={{ opacity: 0.85, marginRight: 4 }} />
+                            <Paperclip size={11} color={colors.textSecondary} style={{ marginRight: 4 }} />
                           )}
                           {!item.isRead && (
-                            <View style={styles.itemUnreadDot} />
+                            <View style={[styles.itemUnreadDot, { backgroundColor: colors.lavenderText }]} />
                           )}
-                          <Text style={styles.itemTimeText}>
+                          <Text style={[styles.itemTimeText, { color: colors.textSecondary }]}>
                             {item.time}
                           </Text>
                         </View>
                       </View>
 
-                      {/* Title */}
+                      {/* Topic & 1-line Preview */}
                       <Text
                         style={[
                           styles.itemTitleText,
                           {
-                            fontWeight: item.isRead ? '500' : '700',
-                            opacity: item.isRead ? 0.85 : 1,
+                            color: colors.text,
+                            fontWeight: item.isRead ? '600' : '700',
+                            opacity: item.isRead ? 0.9 : 1,
                           },
                         ]}
-                        numberOfLines={2}
+                        numberOfLines={1}
                       >
                         {item.title}
                       </Text>
-                    </TouchableOpacity>
+                      {!!item.body && (
+                        <Text
+                          style={[styles.itemBodyPreviewText, { color: colors.textSecondary }]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {item.body}
+                        </Text>
+                      )}
+                    </PressableScale>
                   );
                 })}
               </View>
@@ -834,132 +1049,75 @@ export default function DashboardScreen() {
 
             {/* Bottom Footer Row (Live Feed removed as requested) */}
             <View style={styles.announcementFooter}>
-              <Text style={styles.announcementNoticeSubtext}>
+              <Text style={[styles.announcementNoticeSubtext, { color: colors.textSecondary }]}>
                 Official Class Notices
               </Text>
 
-              <TouchableOpacity
-                style={styles.announcementSeeAllBtn}
+              <TouchableOpacity accessibilityRole="button"
+                style={[styles.announcementSeeAllBtn, { backgroundColor: annSoft }]}
                 activeOpacity={0.8}
                 onPress={() => router.push('/announcements')}
               >
                 <Text
                   style={[
                     styles.announcementSeeAllText,
-                    { color: colors.primary },
+                    { color: colors.text },
                   ]}
                 >
-                  View All
+                  View all
                 </Text>
                 <ChevronRight
                   size={13}
-                  color={colors.primary}
+                  color={colors.text}
                   strokeWidth={2.5}
                 />
               </TouchableOpacity>
             </View>
           </View>
 
+          </Reanimated.View>
+          <Reanimated.View entering={enter(4)}>
           {/* Quick Action Pills (Dual Card Row) */}
-          <View style={styles.quickPillsRow}>
-            <TouchableOpacity
-              style={[styles.quickPillCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+          <View ref={tourTarget('dash.quick', scrollHost)} collapsable={false} style={styles.quickPillsRow}>
+            <PressableScale accessibilityRole="button"
+              style={[styles.quickPillCard, softCard]}
               activeOpacity={0.85}
               onPress={() => router.push('/documents')}
             >
               <IosSquircleIcon
                 name="folder"
-                size={38}
+                size={40}
                 color={monoBg}
                 iconColor={monoFg}
               />
               <View style={styles.quickPillTextWrap}>
-                <Text style={[styles.quickPillCategory, { color: colors.textMuted }]}>DOCUMENTS</Text>
-                <Text style={[styles.quickPillTitle, { color: colors.text }]}>Course Materials</Text>
+                <Text style={[styles.quickPillCategory, { color: colors.textMuted }]}>Documents</Text>
+                <Text style={[styles.quickPillTitle, { color: colors.text }]}>Materials</Text>
               </View>
-            </TouchableOpacity>
+            </PressableScale>
 
-            <TouchableOpacity
-              style={[styles.quickPillCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+            <PressableScale accessibilityRole="button"
+              style={[styles.quickPillCard, softCard]}
               activeOpacity={0.85}
               onPress={() => router.push('/ai-helper')}
             >
-              <IosSquircleIcon
-                name="sparkles"
-                size={38}
-                color={monoBg}
-                iconColor={monoFg}
-              />
-              <View style={styles.quickPillTextWrap}>
-                <Text style={[styles.quickPillCategory, { color: colors.textMuted }]}>AI TUTOR</Text>
-                <Text style={[styles.quickPillTitle, { color: colors.text }]}>Ask Assistant</Text>
+              <View style={[styles.aiIconCircle, { backgroundColor: colors.primary }]}>
+                <Sparkles size={20} color={colors.onPrimary} />
               </View>
-            </TouchableOpacity>
+              <View style={styles.quickPillTextWrap}>
+                <Text style={[styles.quickPillCategory, { color: colors.textMuted }]}>AI tutor</Text>
+                <Text style={[styles.quickPillTitle, { color: colors.text }]}>Ask assistant</Text>
+              </View>
+            </PressableScale>
           </View>
 
-          {/* Expanded Upcoming Schedule Container */}
-          {(nextLecture || nextExamEvent) && (
-            <View style={[styles.expandedEventsContainer, { backgroundColor: colors.primary, shadowColor: colors.primary }]}>
-              {/* Next Lecture Row */}
-              {nextLecture && (
-                <TouchableOpacity
-                  style={styles.eventRowItem}
-                  activeOpacity={0.85}
-                  onPress={() => router.push('/timetable')}
-                >
-                  <IosSquircleIcon
-                    name="timetable"
-                    size={40}
-                    color="rgba(255,255,255,0.22)"
-                    iconColor="#ffffff"
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.eventRowCategoryLecture, { color: '#ffffff', opacity: 0.85 }]}>{nextLecture.category}</Text>
-                    <Text style={[styles.eventRowTitle, { color: '#ffffff' }]} numberOfLines={1}>{nextLecture.title}</Text>
-                    <Text style={[styles.eventRowSubtitleLecture, { color: '#ffffff', opacity: 0.9 }]} numberOfLines={1}>{nextLecture.subtitle}</Text>
-                  </View>
-                  <View style={[styles.eventChevronBg, { backgroundColor: 'rgba(255,255,255,0.15)' }]}>
-                    <ChevronRight size={18} color={'#ffffff'} />
-                  </View>
-                </TouchableOpacity>
-              )}
-
-              {/* Divider if both exist */}
-              {nextLecture && nextExamEvent && (
-                <View style={[styles.eventRowDivider, { backgroundColor: 'rgba(255,255,255,0.2)' }]} />
-              )}
-
-              {/* Next Exam Row */}
-              {nextExamEvent && (
-                <TouchableOpacity
-                  style={styles.eventRowItem}
-                  activeOpacity={0.85}
-                  onPress={() => router.push('/calendar')}
-                >
-                  <IosSquircleIcon
-                    name="alert"
-                    size={40}
-                    color="rgba(255,255,255,0.22)"
-                    iconColor="#ffffff"
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.eventRowCategoryExam, { color: '#ffffff', opacity: 0.85 }]}>{nextExamEvent.category}</Text>
-                    <Text style={[styles.eventRowTitle, { color: '#ffffff' }]} numberOfLines={1}>{nextExamEvent.title}</Text>
-                    <Text style={[styles.eventRowSubtitleExam, { color: '#ffffff', opacity: 0.9 }]} numberOfLines={1}>{nextExamEvent.subtitle}</Text>
-                  </View>
-                  <View style={[styles.eventChevronBg, { backgroundColor: 'rgba(255,255,255,0.15)' }]}>
-                    <ChevronRight size={18} color={'#ffffff'} />
-                  </View>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
-
+          </Reanimated.View>
+          <Reanimated.View entering={enter(5)}>
           {/* Recent Files Section */}
           <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Recent Files</Text>
-            <TouchableOpacity onPress={() => router.push('/documents')}>
-              <Text style={styles.seeAllText}>See All</Text>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Recent files</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/documents')}>
+              <Text style={[styles.seeAllText, { color: colors.textSecondary }]}>See all</Text>
             </TouchableOpacity>
           </View>
 
@@ -967,14 +1125,14 @@ export default function DashboardScreen() {
             {loadingFiles ? (
               <DashboardRecentFilesSkeleton count={3} />
             ) : recentFiles.length === 0 ? (
-              <View style={[styles.fileCard, { backgroundColor: colors.card, borderColor: colors.cardBorder, justifyContent: 'center', paddingVertical: 24 }]}>
+              <View style={[styles.fileCard, softCard, { justifyContent: 'center', paddingVertical: 24 }]}>
                 <Text style={{ color: colors.textMuted, textAlign: 'center', fontSize: 13 }}>No files uploaded yet.</Text>
               </View>
             ) : (
               recentFiles.map((file, idx) => (
-                <TouchableOpacity
+                <PressableScale accessibilityRole="button"
                   key={file.id ? `${file.id}-${idx}` : `file-${idx}`}
-                  style={[styles.fileCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                  style={[styles.fileCard, softCard]}
                   activeOpacity={0.75}
                   onPress={() => handleOpenFile(file)}
                 >
@@ -994,7 +1152,7 @@ export default function DashboardScreen() {
                     </Text>
                   </View>
 
-                  <TouchableOpacity style={styles.fileActionBtn} onPress={() => handleOpenFile(file)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.fileActionBtn} onPress={() => handleOpenFile(file)}>
                     <IosSquircleIcon
                       name="download"
                       color={monoBg}
@@ -1002,10 +1160,11 @@ export default function DashboardScreen() {
                       size={30}
                     />
                   </TouchableOpacity>
-                </TouchableOpacity>
+                </PressableScale>
               ))
             )}
           </View>
+          </Reanimated.View>
         </View>
       </ScrollView>
 
@@ -1016,24 +1175,6 @@ export default function DashboardScreen() {
         onClose={handleCloseNews}
         onOpen={handleOpenNews}
       />
-
-      {/* Sleek Floating Left-Edge Handle: Tap or swipe to explore news */}
-      <TouchableOpacity
-        style={[
-          styles.floatingEdgeTab,
-          {
-            backgroundColor: isDarkMode ? '#121212' : '#ffffff',
-            borderColor: colors.cardBorder,
-            shadowColor: colors.primary,
-          },
-        ]}
-        activeOpacity={0.82}
-        onPress={() => setShowNewsSwipeNotice(true)}
-      >
-        <Newspaper size={13} color={colors.primary} />
-        <Text style={[styles.floatingEdgeTabText, { color: colors.text }]}>News</Text>
-        <ChevronRight size={12} color={colors.primary} style={{ marginLeft: -2 }} />
-      </TouchableOpacity>
 
       {/* Floating Campus News Swipe Guidance Notice with Background Blur */}
       <NewsSwipeNoticeModal
@@ -1056,726 +1197,3 @@ export default function DashboardScreen() {
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  floatingEdgeTab: {
-    position: 'absolute',
-    left: 0,
-    top: '48%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    paddingLeft: 10,
-    paddingRight: 10,
-    borderRadius:20,
-    borderWidth: 1.5,
-    borderLeftWidth: 0,
-    shadowOffset: { width: 2, height: 4 },
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    elevation: 8,
-    zIndex: 99,
-  },
-  floatingEdgeTabText: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  container: {
-    flex: 1,
-    backgroundColor: '#f8fafc',
-  },
-  scrollView: {
-    flex: 1,
-  },
-  content: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 110,
-  },
-
-  /* Header */
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  headerSubtitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#64748b',
-    letterSpacing: 1.5,
-    marginBottom: 2,
-  },
-  headerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerTitleBold: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  headerTitleLight: {
-    fontSize: 28,
-    fontWeight: '300',
-    color: '#334155',
-  },
-  notificationBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#64748b',
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  notificationBadge: {
-    position: 'absolute',
-    top: 10,
-    right: 12,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#2563eb',
-  },
-
-  /* Date Selector Strip */
-  dateStripContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 20,
-  },
-  daysRow: {
-    flex: 1,
-    flexDirection: 'row',
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 6,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    justifyContent: 'space-between',
-  },
-  dayCard: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 4,
-    borderRadius: 14,
-  },
-  dayCardSelected: {
-    backgroundColor: '#2563eb',
-  },
-  dayText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: 'black',
-    marginBottom: 4,
-  },
-  dayTextSelected: {
-    color: 'white',
-  },
-  starIndicator: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#3b82f6',
-    position: 'absolute',
-    top: 6,
-    right: 6,
-  },
-  dateCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dateCircleSelected: {
-    backgroundColor: '#2563eb',
-  },
-  dateText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1e293b',
-  },
-  dateTextSelected: {
-    color: '#ffffff',
-  },
-  monthBtn: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    gap: 4,
-  },
-  monthText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#2563eb',
-    letterSpacing: 0.5,
-  },
-
-  /* Quick Action Pills */
-  quickPillsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 20,
-  },
-  quickPillCard: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    gap: 12,
-    shadowColor: '#64748b',
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1,
-  },
-  quickPillIconBg: {
-    width: 38,
-    height: 38,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickPillTextWrap: {
-    flex: 1,
-  },
-  quickPillCategory: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#94a3b8',
-    letterSpacing: 0.5,
-  },
-  quickPillTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0f172a',
-    marginTop: 2,
-  },
-
-  /* Highlight Event Banner */
-  eventBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#2563eb',
-    borderRadius: 24,
-    padding: 18,
-    marginBottom: 20,
-    shadowColor: '#2563eb',
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
-  },
-  /* Expanded Upcoming Schedule Container */
-  expandedEventsContainer: {
-    backgroundColor: '#2563eb',
-    borderRadius: 24,
-    padding: 16,
-    marginBottom: 20,
-    shadowColor: '#2563eb',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-  eventRowItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 4,
-    gap: 14,
-  },
-  eventRowIconBg: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  eventRowIconBgExam: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  eventRowCategoryLecture: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#93c5fd',
-    letterSpacing: 1,
-  },
-  eventRowCategoryExam: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#ffffff',
-    letterSpacing: 1,
-  },
-  eventRowTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#ffffff',
-    marginTop: 1,
-  },
-  eventRowSubtitleLecture: {
-    fontSize: 12,
-    color: '#bfdbfe',
-    marginTop: 1,
-  },
-  eventRowSubtitleExam: {
-    fontSize: 12,
-    color: '#ffffff',
-    marginTop: 1,
-  },
-  eventRowDivider: {
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    marginVertical: 12,
-  },
-  eventChevronBg: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  /* Recent Files Section */
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  seeAllText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#2563eb',
-  },
-  filesList: {
-    gap: 10,
-  },
-  fileCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    gap: 14,
-    shadowColor: '#64748b',
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 1,
-  },
-  fileIconBg: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fileInfo: {
-    flex: 1,
-  },
-  fileName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0f172a',
-    marginBottom: 4,
-  },
-  fileDetails: {
-    fontSize: 12,
-    color: '#64748b',
-    fontWeight: '500',
-  },
-  fileActionBtn: {
-    padding: 8,
-  },
-
-  /* Announcements Preview Card */
-  announcementCard: {
-    marginHorizontal: 0,
-    marginBottom: 20,
-    borderRadius: 22,
-    padding: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.18,
-    shadowRadius: 14,
-    elevation: 4,
-  },
-  announcementCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 14,
-  },
-  announcementIconBg: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statsLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    marginTop: 4,
-  },
-  
-  // Rep specific styles
-  repBadgeSm: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#2563eb',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  repBadgeTextSm: {
-    color: '#ffffff',
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  repControlCenter: {
-    marginHorizontal: 0,
-    marginBottom: 24,
-    padding: 20,
-    borderRadius: 24,
-    overflow: 'hidden',
-    shadowColor: '#2563eb',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.3,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  repBgShape: {
-    position: 'absolute',
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    filter: 'blur(20px)',
-  },
-  repControlHeader: {
-    marginBottom: 20,
-  },
-  repControlTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  repControlTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    color: '#e0e7ff',
-  },
-  repControlSubtitle: {
-    fontSize: 12,
-    color: '#818cf8',
-    marginTop: 4,
-    fontWeight: '500',
-  },
-  repActionRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  repActionBtn: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 14,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-  },
-  repActionIconBg: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  repActionText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#ffffff',
-    letterSpacing: 0.3,
-  },
-  announcementCardLabel: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    letterSpacing: 1,
-    color: 'rgba(255, 255, 255, 0.82)',
-  },
-  announcementCardTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#ffffff',
-    marginTop: 1,
-  },
-  announcementBadgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.4)',
-  },
-  unreadPulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#ffffff',
-  },
-  announcementBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    color: '#ffffff',
-    letterSpacing: 0.4,
-  },
-  announcementCaughtUpPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3.5,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-  },
-  caughtUpText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  announcementPreviewList: {
-    gap: 8,
-    marginBottom: 10,
-  },
-  announcementItemCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-  },
-  itemCardMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  itemTagRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  itemTagPillPinned: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-    borderWidth: 1,
-    backgroundColor: 'rgba(245, 158, 11, 0.35)',
-    borderColor: 'rgba(251, 191, 36, 0.7)',
-  },
-  itemTagTextPinned: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-    color: '#fbbf24',
-  },
-  itemTagPillUrgent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-    borderWidth: 1,
-    backgroundColor: 'rgba(239, 68, 68, 0.35)',
-    borderColor: 'rgba(254, 202, 202, 0.7)',
-  },
-  itemTagTextUrgent: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-    color: '#ffffff',
-  },
-  itemTagPillNormal: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-    borderWidth: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    borderColor: 'rgba(255, 255, 255, 0.35)',
-  },
-  itemTagTextNormal: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-    color: '#ffffff',
-  },
-  itemRightMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  itemUnreadDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#ffffff',
-    marginRight: 6,
-  },
-  itemTimeText: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: 'rgba(255, 255, 255, 0.8)',
-  },
-  itemTitleText: {
-    fontSize: 13.5,
-    lineHeight: 19,
-    color: '#ffffff',
-  },
-  announcementEmptyBox: {
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  emptyNoticeTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    marginBottom: 2,
-    color: '#ffffff',
-  },
-  emptyNoticeSubtitle: {
-    fontSize: 11.5,
-    textAlign: 'center',
-    color: 'rgba(255, 255, 255, 0.85)',
-  },
-  announcementFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.18)',
-    paddingTop: 10,
-    marginTop: 2,
-  },
-  announcementNoticeSubtext: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.8)',
-  },
-  announcementSeeAllBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  announcementSeeAllText: {
-    fontSize: 11.5,
-    fontWeight: '800',
-  },
-  emptyClassCard: {
-    borderRadius: 20,
-    borderWidth: 1.5,
-    padding: 22,
-    alignItems: 'center',
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    elevation: 3,
-  },
-  emptyClassIconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  emptyClassTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  emptyClassSub: {
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 6,
-    lineHeight: 18,
-    paddingHorizontal: 8,
-  },
-  emptyClassBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 12,
-    marginTop: 16,
-  },
-  emptyClassBtnText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-});
-

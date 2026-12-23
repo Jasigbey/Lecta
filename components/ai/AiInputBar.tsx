@@ -6,11 +6,11 @@ import {
   Text,
   Image,
   StyleSheet,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { Paperclip, Send, X, FileText } from 'lucide-react-native';
+import { Plus, ArrowUp, X, FileText } from 'lucide-react-native';
+import { useTheme, softCardStyle } from '../../context/ThemeContext';
 import { ChatAttachment } from '../../types/ai';
 import { PopoverAnchor, getAnchorFromEvent } from '../common/GlassActionModal';
 
@@ -39,6 +39,8 @@ export const AiInputBar = forwardRef<any, AiInputBarProps>(
     },
     ref
   ) => {
+    const { isDarkMode } = useTheme();
+    const softCard = softCardStyle(colors, isDarkMode);
     const canSend = (message.trim().length > 0 || !!pendingAttachment) && !loading;
 
     return (
@@ -47,94 +49,66 @@ export const AiInputBar = forwardRef<any, AiInputBarProps>(
         keyboardVerticalOffset={Platform.OS === 'ios' ? 10 : 0}
       >
         {pendingAttachment && (
-          <View
-            style={[
-              styles.pendingPreview,
-              { backgroundColor: colors.card, borderColor: colors.cardBorder },
-            ]}
-          >
+          <View style={[styles.pendingPreview, softCard]}>
             <View style={styles.pendingInfo}>
               {pendingAttachment.type === 'image' ? (
-                <Image
-                  source={{ uri: pendingAttachment.uri }}
-                  style={styles.pendingThumb}
-                />
+                <Image source={{ uri: pendingAttachment.uri }} style={styles.pendingThumb} />
               ) : (
-                <View style={[styles.pendingDocIconBg, { backgroundColor: '#eff6ff' }]}>
-                  <FileText size={18} color={colors.primary} />
+                <View style={[styles.pendingDocIconBg, { backgroundColor: colors.lavender }]}>
+                  <FileText size={18} color={colors.lavenderText} />
                 </View>
               )}
-              <Text
-                style={[styles.pendingFileName, { color: colors.text }]}
-                numberOfLines={1}
-              >
+              <Text style={[styles.pendingFileName, { color: colors.text }]} numberOfLines={1}>
                 {pendingAttachment.name}
               </Text>
             </View>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Remove attachment"
               onPress={onRemoveAttachment}
-              style={styles.pendingCloseBtn}
+              style={[styles.pendingCloseBtn, { backgroundColor: isDarkMode ? 'rgba(255,255,255,0.08)' : '#f1f1f4' }]}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <X size={16} color={colors.textMuted} />
+              <X size={14} color={colors.textMuted} strokeWidth={2.4} />
             </TouchableOpacity>
           </View>
         )}
 
-        <View
-          style={[
-            styles.inputArea,
-            {
-              backgroundColor: colors.background,
-              borderTopColor: colors.cardBorder,
-            },
-          ]}
-        >
+        {/* Floating pill: + · message · send */}
+        <View style={[styles.pill, softCard]}>
           <TouchableOpacity
-            style={styles.attachBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Attach"
+            style={styles.plusBtn}
             onPress={(e) => onOpenAttach(getAnchorFromEvent(e))}
             disabled={loading}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
-            <Paperclip size={22} color={colors.textMuted} />
+            <Plus size={24} color={colors.text} strokeWidth={1.9} />
           </TouchableOpacity>
 
           <TextInput
             ref={ref}
-            style={[
-              styles.textInput,
-              { backgroundColor: colors.inputBg, color: colors.text },
-            ]}
-            placeholder="Ask AI or attach study notes/photos..."
+            style={[styles.textInput, { color: colors.text }]}
+            placeholder="Message"
             placeholderTextColor={colors.textMuted}
             value={message}
             onChangeText={onChangeMessage}
             multiline
             maxLength={1000}
             editable={!loading}
+            keyboardAppearance={isDarkMode ? 'dark' : 'light'}
           />
 
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Send"
             onPress={onSend}
-            style={[
-              styles.sendBtn,
-              canSend
-                ? [
-                    styles.sendBtnActive,
-                    {
-                      backgroundColor: colors.primary,
-                      shadowColor: colors.primary,
-                    },
-                  ]
-                : [styles.sendBtnDisabled, { backgroundColor: colors.inputBg }],
-            ]}
+            style={[styles.sendBtn, { backgroundColor: colors.primary, opacity: canSend ? 1 : 0.25 }]}
             disabled={!canSend}
             activeOpacity={0.8}
           >
-            <Send
-              size={19}
-              color={canSend ? '#ffffff' : colors.textMuted}
-            />
+            <ArrowUp size={19} color={colors.onPrimary} strokeWidth={2.6} />
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -143,50 +117,48 @@ export const AiInputBar = forwardRef<any, AiInputBarProps>(
 );
 
 const styles = StyleSheet.create({
-  inputArea: {
+  pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    gap: 10,
+    marginHorizontal: 16,
+    marginTop: 6,
+    marginBottom: 10,
+    minHeight: 58,
+    borderRadius: 29,
+    paddingLeft: 14,
+    paddingRight: 7,
+    paddingVertical: 7,
+    gap: 6,
   },
-  attachBtn: {
-    padding: 8,
+  plusBtn: {
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
   textInput: {
     flex: 1,
-    borderRadius: 22,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    fontSize: 14.5,
-    maxHeight: 100,
+    fontSize: 17,
+    paddingTop: 8,
+    paddingBottom: 8,
+    maxHeight: 120,
   },
   sendBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  sendBtnActive: {
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  sendBtnDisabled: {
-    opacity: 0.6,
   },
   pendingPreview: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginTop: 6,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
+    paddingVertical: 10,
+    borderRadius: 20,
   },
   pendingInfo: {
     flexDirection: 'row',
@@ -195,23 +167,27 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   pendingThumb: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
+    width: 38,
+    height: 38,
+    borderRadius: 10,
   },
   pendingDocIconBg: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pendingFileName: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '500',
     flex: 1,
   },
   pendingCloseBtn: {
-    padding: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

@@ -9,11 +9,10 @@ import {
   StyleSheet,
   StatusBar,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  ChevronLeft,
+  ChevronRight,
   Save,
   CheckCircle2,
 } from 'lucide-react-native';
@@ -22,16 +21,21 @@ import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { safeStorage } from '../lib/storage';
 import { supabase } from '../lib/supabase';
-import { IosSquircleIcon } from '../components/common/IosSquircleIcon';
+import { cancelAllScheduledNotifications } from '../lib/notifications';
+import { SettingsIcon, SettingsTopBar, SettingsTitle } from '../components/settings/SettingsUI';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
+import { ConfirmSheet } from '../components/common/ConfirmSheet';
+import { safeJsonParse } from '../lib/safe-json';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
 
+import { PressableScale } from '../components/common/PressableScale';
 type Visibility = 'all' | 'reps' | 'private';
 
 interface PrivacySettingsData {
   visibility: Visibility;
   onlineStatus: boolean;
   readReceipts: boolean;
-  shareActivity: boolean;
   allowDms: boolean;
   analytics: boolean;
 }
@@ -43,7 +47,7 @@ async function fetchPrivacySettings(userId?: string): Promise<Partial<PrivacySet
   try {
     const stored = await safeStorage.getItem(storageKey);
     if (stored) {
-      merged = JSON.parse(stored);
+      merged = safeJsonParse(stored, {});
     }
 
     if (userId) {
@@ -61,7 +65,7 @@ async function fetchPrivacySettings(userId?: string): Promise<Partial<PrivacySet
       }
     }
   } catch (e) {
-    console.error('Error loading privacy settings:', e);
+    log.error('Error loading privacy settings:', e);
   }
 
   return merged;
@@ -69,16 +73,19 @@ async function fetchPrivacySettings(userId?: string): Promise<Partial<PrivacySet
 
 export default function PrivacySettingsScreen() {
   const { colors, isDarkMode } = useTheme();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const queryClient = useQueryClient();
 
   const [visibility, setVisibility]     = useState<Visibility>('all');
   const [onlineStatus, setOnlineStatus] = useState(true);
   const [readReceipts, setReadReceipts] = useState(true);
-  const [shareActivity, setShareActivity] = useState(true);
   const [allowDms, setAllowDms]         = useState(true);
   const [analytics, setAnalytics]       = useState(false);
   const [isSaving, setIsSaving]         = useState(false);
+  const [isDeleting, setIsDeleting]     = useState(false);
+  const [confirmDeleteAnchor, setConfirmDeleteAnchor] = useState<PopoverAnchor | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [accountDeletedOpen, setAccountDeletedOpen] = useState(false);
   const [hydrated, setHydrated]         = useState(false);
   const [completionModal, setCompletionModal] = useState<{
     title: string;
@@ -99,7 +106,6 @@ export default function PrivacySettingsScreen() {
       if (privacyData.visibility) setVisibility(privacyData.visibility);
       if (privacyData.onlineStatus !== undefined) setOnlineStatus(privacyData.onlineStatus);
       if (privacyData.readReceipts !== undefined) setReadReceipts(privacyData.readReceipts);
-      if (privacyData.shareActivity !== undefined) setShareActivity(privacyData.shareActivity);
       if (privacyData.allowDms !== undefined) setAllowDms(privacyData.allowDms);
       if (privacyData.analytics !== undefined) setAnalytics(privacyData.analytics);
       setHydrated(true);
@@ -113,7 +119,6 @@ export default function PrivacySettingsScreen() {
         visibility,
         onlineStatus,
         readReceipts,
-        shareActivity,
         allowDms,
         analytics,
       };
@@ -138,7 +143,7 @@ export default function PrivacySettingsScreen() {
           queryClient.invalidateQueries({ queryKey: ['privacySettings', user.id] });
           queryClient.invalidateQueries({ queryKey: ['profile', user.id] });
         } catch (syncErr) {
-          console.warn('Supabase profile sync warning:', syncErr);
+          log.warn('Supabase profile sync warning:', syncErr);
         }
       }
 
@@ -150,52 +155,69 @@ export default function PrivacySettingsScreen() {
       });
     } catch (err: any) {
       setIsSaving(false);
-      Alert.alert('Error', 'Could not save privacy preferences. Please try again.');
+      toast.fromAlert('Error', 'Could not save privacy preferences. Please try again.');
     }
+  };
+
+  const executeDeleteAccount = async () => {
+    if (!user) return;
+    try {
+      setIsDeleting(true);
+
+      let deletedRemotely = false;
+      try {
+        const { data: edgeData, error: edgeError } = await supabase.functions.invoke('delete-account');
+        if (!edgeError && edgeData?.success) {
+          deletedRemotely = true;
+        }
+      } catch (_) {}
+
+      if (!deletedRemotely) {
+        await supabase.from('notifications').delete().eq('user_id', user.id);
+        await supabase.from('chat_participants').delete().eq('user_id', user.id);
+        await supabase.from('feedback').delete().eq('user_id', user.id);
+        await supabase.from('profiles').delete().eq('id', user.id);
+      }
+
+      await safeStorage.removeItem(`@lecta_privacy_settings_${user.id}`);
+      await safeStorage.removeItem(`@lecta_notifications_enabled_${user.id}`);
+      await safeStorage.removeItem(`@lecta_read_notifications_${user.id}`);
+      await safeStorage.removeItem(`@lecta_deleted_notifications_${user.id}`);
+      await safeStorage.removeItem(`@lecta_push_token_${user.id}`);
+      await cancelAllScheduledNotifications();
+
+      setIsDeleting(false);
+      setConfirmDeleteOpen(false);
+      setAccountDeletedOpen(true);
+    } catch (err: any) {
+      setIsDeleting(false);
+      setConfirmDeleteOpen(false);
+      toast.fromAlert('Error', err.message || 'Could not delete account. Please try again.');
+    }
+  };
+
+  const finishAccountDeletion = async () => {
+    setAccountDeletedOpen(false);
+    await logout();
+    queryClient.clear();
+    setTimeout(() => {
+      router.replace('/login');
+    }, 50);
   };
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
       <StatusBar barStyle={colors.statusBar} />
 
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
-          style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
-
-        <View style={styles.headerCenter}>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>Privacy Settings</Text>
-          <Text style={[styles.headerSub, { color: colors.textSecondary }]}>Control who sees your info and activity</Text>
-        </View>
-
-        <TouchableOpacity
-          style={[styles.saveBtn, isSaving && { opacity: 0.7 }]}
-          onPress={(e) => handleSave(getAnchorFromEvent(e))}
-          activeOpacity={0.8}
-          disabled={isSaving}
-        >
-          {isSaving ? (
-            <ActivityIndicator size="small" color="#ffffff" />
-          ) : (
-            <>
-              <Save size={15} color="#ffffff" />
-              <Text style={styles.saveBtnText}>Save</Text>
-            </>
-          )}
-        </TouchableOpacity>
-      </View>
+      <SettingsTopBar actionLabel="Save" actionLoading={isSaving} onAction={(e) => handleSave(getAnchorFromEvent(e))} />
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <SettingsTitle title="Privacy & data" subtitle="Control who sees your info and activity" />
 
         {/* Profile Visibility Section */}
-        <Text style={[styles.sectionHeading, { color: colors.textSecondary }]}>PROFILE VISIBILITY</Text>
-        <View style={[styles.cardGroup, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <TouchableOpacity
+        <Text style={[styles.sectionHeading, { color: colors.text }]}>Profile visibility</Text>
+        <View style={[styles.cardGroup]}>
+          <PressableScale accessibilityRole="button"
             style={[styles.optionRow, visibility === 'all' && styles.optionRowActive]}
             onPress={() => setVisibility('all')}
             activeOpacity={0.8}
@@ -204,12 +226,12 @@ export default function PrivacySettingsScreen() {
               <Text style={[styles.optionTitle, { color: colors.text }]}>Everyone in Class</Text>
               <Text style={[styles.optionSub, { color: colors.textSecondary }]}>All registered classmates can see your profile details</Text>
             </View>
-            {visibility === 'all' && <CheckCircle2 size={18} color="#2563eb" />}
-          </TouchableOpacity>
+            {visibility === 'all' && <CheckCircle2 size={18} color={colors.primary} />}
+          </PressableScale>
 
-          <View style={[styles.divider, { backgroundColor: colors.cardBorder }]} />
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-          <TouchableOpacity
+          <PressableScale accessibilityRole="button"
             style={[styles.optionRow, visibility === 'reps' && styles.optionRowActive]}
             onPress={() => setVisibility('reps')}
             activeOpacity={0.8}
@@ -218,12 +240,12 @@ export default function PrivacySettingsScreen() {
               <Text style={[styles.optionTitle, { color: colors.text }]}>Course Reps Only</Text>
               <Text style={[styles.optionSub, { color: colors.textSecondary }]}>Only course representatives can view your contact info</Text>
             </View>
-            {visibility === 'reps' && <CheckCircle2 size={18} color="#2563eb" />}
-          </TouchableOpacity>
+            {visibility === 'reps' && <CheckCircle2 size={18} color={colors.primary} />}
+          </PressableScale>
 
-          <View style={[styles.divider, { backgroundColor: colors.cardBorder }]} />
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-          <TouchableOpacity
+          <PressableScale accessibilityRole="button"
             style={[styles.optionRow, visibility === 'private' && styles.optionRowActive]}
             onPress={() => setVisibility('private')}
             activeOpacity={0.8}
@@ -232,16 +254,16 @@ export default function PrivacySettingsScreen() {
               <Text style={[styles.optionTitle, { color: colors.text }]}>Private</Text>
               <Text style={[styles.optionSub, { color: colors.textSecondary }]}>Hide profile from classmates (only visible in chat)</Text>
             </View>
-            {visibility === 'private' && <CheckCircle2 size={18} color="#2563eb" />}
-          </TouchableOpacity>
+            {visibility === 'private' && <CheckCircle2 size={18} color={colors.primary} />}
+          </PressableScale>
         </View>
 
         {/* Activity & Chat Controls */}
-        <Text style={[styles.sectionHeading, { color: colors.textSecondary }]}>CHAT & ONLINE STATUS</Text>
-        <View style={[styles.cardGroup, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <Text style={[styles.sectionHeading, { color: colors.text }]}>Chat & online status</Text>
+        <View style={[styles.cardGroup]}>
           {/* Online Status */}
           <View style={styles.toggleRow}>
-            <IosSquircleIcon name="eye" color="#0A84FF" />
+            <SettingsIcon name="eye" color="#5b5bd6" />
             <View style={{ flex: 1 }}>
               <Text style={[styles.toggleTitle, { color: colors.text }]}>Show Online Status</Text>
               <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>Let classmates see when you're active</Text>
@@ -249,16 +271,16 @@ export default function PrivacySettingsScreen() {
             <Switch
               value={onlineStatus}
               onValueChange={setOnlineStatus}
-              trackColor={{ false: '#cbd5e1', true: '#2563eb' }}
+              trackColor={{ false: '#d4d4dc', true: colors.blue }}
               thumbColor="#ffffff"
             />
           </View>
 
-          <View style={[styles.divider, { backgroundColor: colors.cardBorder }]} />
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
           {/* Read Receipts */}
           <View style={styles.toggleRow}>
-            <IosSquircleIcon name="read-receipts" color="#30D158" />
+            <SettingsIcon name="read-receipts" color="#3f9f86" />
             <View style={{ flex: 1 }}>
               <Text style={[styles.toggleTitle, { color: colors.text }]}>Read Receipts</Text>
               <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>Show checkmarks when you've read messages</Text>
@@ -266,16 +288,16 @@ export default function PrivacySettingsScreen() {
             <Switch
               value={readReceipts}
               onValueChange={setReadReceipts}
-              trackColor={{ false: '#cbd5e1', true: '#2563eb' }}
+              trackColor={{ false: '#d4d4dc', true: colors.blue }}
               thumbColor="#ffffff"
             />
           </View>
 
-          <View style={[styles.divider, { backgroundColor: colors.cardBorder }]} />
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
           {/* Allow DMs */}
           <View style={styles.toggleRow}>
-            <IosSquircleIcon name="message" color="#5856D6" />
+            <SettingsIcon name="message" color="#5856D6" />
             <View style={{ flex: 1 }}>
               <Text style={[styles.toggleTitle, { color: colors.text }]}>Allow Direct Messages</Text>
               <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>Allow classmates to start new direct chats</Text>
@@ -283,56 +305,107 @@ export default function PrivacySettingsScreen() {
             <Switch
               value={allowDms}
               onValueChange={setAllowDms}
-              trackColor={{ false: '#cbd5e1', true: '#2563eb' }}
+              trackColor={{ false: '#d4d4dc', true: colors.blue }}
               thumbColor="#ffffff"
             />
           </View>
         </View>
 
         {/* Data & Study Activity */}
-        <Text style={[styles.sectionHeading, { color: colors.textSecondary }]}>DATA & ANALYTICS</Text>
-        <View style={[styles.cardGroup, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          {/* Share Activity */}
-          <View style={styles.toggleRow}>
-            <IosSquircleIcon name="activity" color="#FF9F0A" />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.toggleTitle, { color: colors.text }]}>Share Daily Focus Stats</Text>
-              <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>Include your focus hours on class leaderboard</Text>
-            </View>
-            <Switch
-              value={shareActivity}
-              onValueChange={setShareActivity}
-              trackColor={{ false: '#cbd5e1', true: '#2563eb' }}
-              thumbColor="#ffffff"
-            />
-          </View>
-
-          <View style={[styles.divider, { backgroundColor: colors.cardBorder }]} />
-
+        <Text style={[styles.sectionHeading, { color: colors.text }]}>Data & analytics</Text>
+        <View style={[styles.cardGroup]}>
           {/* Usage Analytics */}
           <View style={styles.toggleRow}>
-            <IosSquircleIcon name="storage" color="#30D158" />
+            <SettingsIcon name="storage" color="#3f9f86" />
             <View style={{ flex: 1 }}>
               <Text style={[styles.toggleTitle, { color: colors.text }]}>Anonymous App Analytics</Text>
-              <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>Help us improve Lecta by sharing usage data</Text>
+              <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>Help us improve Echo by sharing usage data</Text>
             </View>
             <Switch
               value={analytics}
               onValueChange={setAnalytics}
-              trackColor={{ false: '#cbd5e1', true: '#2563eb' }}
+              trackColor={{ false: '#d4d4dc', true: colors.blue }}
               thumbColor="#ffffff"
             />
           </View>
         </View>
 
         {/* Save Button */}
-        <TouchableOpacity style={styles.saveBottomBtn} onPress={(e) => handleSave(getAnchorFromEvent(e))} activeOpacity={0.85}>
+        <TouchableOpacity accessibilityRole="button" style={styles.saveBottomBtn} onPress={(e) => handleSave(getAnchorFromEvent(e))} activeOpacity={0.85}>
           <Save size={18} color="#ffffff" />
           <Text style={styles.saveBottomText}>Save Preferences</Text>
         </TouchableOpacity>
 
+        {/* Tucked-away Account Removal */}
+        {user && (
+          <>
+            <Text style={[styles.sectionHeading, { color: colors.text, marginTop: 28 }]}>
+              Account data
+            </Text>
+            <View style={[styles.cardGroup]}>
+              <PressableScale accessibilityRole="button"
+                style={styles.toggleRow}
+                activeOpacity={0.75}
+                disabled={isDeleting}
+                onPress={(e) => {
+                  setConfirmDeleteAnchor(getAnchorFromEvent(e));
+                  setConfirmDeleteOpen(true);
+                }}
+              >
+                <SettingsIcon name="delete" color="#e0605a" loading={isDeleting} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.toggleTitle, { color: '#d0544e' }]}>
+                    {isDeleting ? 'Deleting Account...' : 'Delete Account'}
+                  </Text>
+                  <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
+                    Permanently remove your account and all data
+                  </Text>
+                </View>
+                <ChevronRight size={18} color={colors.textSecondary} />
+              </PressableScale>
+            </View>
+          </>
+        )}
+
         <View style={{ height: 32 }} />
+        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 18, paddingVertical: 20 }}>
+          <TouchableOpacity accessibilityRole="link" onPress={() => router.push({ pathname: '/legal', params: { doc: 'privacy' } })}>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '600' }}>Privacy Policy</Text>
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="link" onPress={() => router.push({ pathname: '/legal', params: { doc: 'terms' } })}>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '600' }}>Terms of Use</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
+
+      <ConfirmSheet
+        visible={confirmDeleteOpen}
+        title="Are you sure?"
+        paragraphs={[
+          'You will lose your profile, saved materials, bookmarks, study progress and message history.',
+          'You will also be removed from your class and every chat you are part of.',
+          'This action cannot be undone.',
+        ]}
+        confirmLabel="Delete account"
+        loading={isDeleting}
+        onConfirm={executeDeleteAccount}
+        onClose={() => setConfirmDeleteOpen(false)}
+      />
+      <GlassActionModal
+        visible={accountDeletedOpen}
+        anchor={confirmDeleteAnchor}
+        onClose={finishAccountDeletion}
+        previewTitle="Account Deleted"
+        previewSubtitle="Your account and all associated data have been permanently removed."
+        actions={[
+          {
+            key: 'done',
+            label: 'Done',
+            icon: <CheckCircle2 size={19} color={colors.success} />,
+            onPress: finishAccountDeletion,
+          },
+        ]}
+      />
 
       <GlassActionModal
         visible={!!completionModal}
@@ -349,7 +422,7 @@ export default function PrivacySettingsScreen() {
                 {
                   key: 'done',
                   label: 'Done',
-                  icon: <CheckCircle2 size={19} color="#10b981" />,
+                  icon: <CheckCircle2 size={19} color={colors.success} />,
                   onPress: () => {
                     setCompletionModal(null);
                     router.back();
@@ -377,42 +450,39 @@ const styles = StyleSheet.create({
   backBtn: {
     width: 38,
     height: 38,
-    borderRadius: 11,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCenter: { flex: 1 },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
+  headerTitle: { fontSize: 17, fontWeight: '600' },
   headerSub: { fontSize: 12, fontWeight: '500', marginTop: 1 },
 
   saveBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 999,
   },
   saveBtnText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
 
-  content: { paddingHorizontal: 20, paddingTop: 20 },
+  content: { paddingHorizontal: 24, paddingTop: 4 },
 
   sectionHeading: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-    marginBottom: 10,
-    marginLeft: 4,
+    fontSize: 22,
+    fontWeight: '600',
+    letterSpacing: -0.3,
+    marginTop: 18,
+    marginBottom: 4,
   },
   cardGroup: {
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    borderWidth: 1,
-    marginBottom: 24,
+    marginBottom: 12,
   },
-  divider: { height: 1 },
+  divider: { height: StyleSheet.hairlineWidth, marginLeft: 40 },
 
   optionRow: {
     flexDirection: 'row',
@@ -427,26 +497,26 @@ const styles = StyleSheet.create({
   toggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 14,
-    gap: 12,
+    gap: 16,
+    paddingVertical: 17,
   },
-  toggleTitle: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
-  toggleSub: { fontSize: 12, lineHeight: 17 },
+  toggleTitle: { fontSize: 16.5, marginBottom: 2 },
+  toggleSub: { fontSize: 13, lineHeight: 18 },
 
   saveBottomBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     borderRadius: 999,
     paddingVertical: 17,
     marginTop: 8,
-    shadowColor: '#2563eb',
+    shadowColor: '#171717',
     shadowOpacity: 0.35,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  saveBottomText: { fontSize: 16, fontWeight: '800', color: '#ffffff' },
+  saveBottomText: { fontSize: 16, fontWeight: '600', color: '#ffffff' },
 });

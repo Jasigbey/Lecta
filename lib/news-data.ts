@@ -1,4 +1,5 @@
 import { safeStorage } from './storage';
+import { safeJsonParse } from '../lib/safe-json';
 
 export type NewsCategory = 'All' | 'Campus' | 'Tech' | 'Academic' | 'Career' | 'Events';
 
@@ -104,7 +105,7 @@ export async function getBookmarkedNewsIds(): Promise<string[]> {
   try {
     const raw = await safeStorage.getItem(BOOKMARKS_STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed = safeJsonParse(raw, null as any);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];

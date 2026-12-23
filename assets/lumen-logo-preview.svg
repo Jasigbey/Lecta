@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Bold L -->
+  <path d="M330 220 H450 V650 H700 V770 H330 Z" fill="#ffffff"/>
+  <!-- Light ring: the "lumen" glow, in the app's blue -->
+  <circle cx="660" cy="350" r="92" fill="none" stroke="#2563eb" stroke-width="44"/>
+  <circle cx="660" cy="350" r="26" fill="#2563eb"/>
+</svg>

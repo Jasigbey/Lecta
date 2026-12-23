@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Kite body -->
+  <path d="M560 190 L760 400 L560 640 L360 400 Z" fill="#ffffff"/>
+  <path d="M560 190 L560 640" stroke="#0a0a0a" stroke-width="22" fill="none"/>
+  <path d="M360 400 H760" stroke="#0a0a0a" stroke-width="22" fill="none"/>
+  <!-- Blue tail -->
+  <path d="M560 640 C520 720 640 740 580 820 C550 860 480 850 450 830" stroke="#2563eb" stroke-width="30" stroke-linecap="round" fill="none"/>
+  <circle cx="610" cy="740" r="24" fill="#2563eb"/>
+</svg>

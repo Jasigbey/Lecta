@@ -12,7 +12,6 @@ import {
   Platform,
   KeyboardAvoidingView,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -30,21 +29,26 @@ import {
 import { router } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { supabase } from '../lib/supabase';
+import { makeStorageRef } from '../lib/chat-files';
 import { sendInstantNotification, sendCohortPushNotification } from '../lib/notifications';
 import * as DocumentPicker from 'expo-document-picker';
 import * as LegacyFS from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
+import { ArcSpinner } from '../components/common/ArcSpinner';
 import { isImageAttachment } from '../lib/file-viewer';
+import { HeaderButton } from '../components/common/HeaderButton';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
 
 type Priority = 'urgent' | 'info' | 'success' | 'reminder';
 type Category = 'EXAM' | 'DEADLINE' | 'MATERIAL' | 'NOTICE' | 'SCHEDULE';
 
 const priorityOptions: { value: Priority; label: string; color: string; icon: any }[] = [
-  { value: 'urgent',   label: 'Urgent',   color: '#ef4444', icon: AlertTriangle },
-  { value: 'info',     label: 'Info',     color: '#2563eb', icon: Bell },
-  { value: 'success',  label: 'Success',  color: '#10b981', icon: CheckCircle2 },
-  { value: 'reminder', label: 'Reminder', color: '#f59e0b', icon: Clock },
+  { value: 'urgent',   label: 'Urgent',   color: '#e0605a', icon: AlertTriangle },
+  { value: 'info',     label: 'Info',     color: '#171717', icon: Bell },
+  { value: 'success',  label: 'Success',  color: '#3f9f86', icon: CheckCircle2 },
+  { value: 'reminder', label: 'Reminder', color: '#c8703c', icon: Clock },
 ];
 
 const categoryOptions: Category[] = ['EXAM', 'DEADLINE', 'MATERIAL', 'NOTICE', 'SCHEDULE'];
@@ -120,8 +124,8 @@ export default function CreateAnnouncementScreen() {
       });
       setAttachment(asset.name);
     } catch (err: any) {
-      console.error('Error selecting attachment:', err);
-      Alert.alert('Attachment Error', 'Could not open file picker. Please try again.');
+      log.error('Error selecting attachment:', err);
+      toast.fromAlert('Attachment Error', 'Could not open file picker. Please try again.');
     }
   };
 
@@ -132,7 +136,7 @@ export default function CreateAnnouncementScreen() {
 
   const handlePublish = async (anchor?: PopoverAnchor | null) => {
     if (!isValid) {
-      Alert.alert('Missing Fields', 'Please fill in the title, body, category, and priority before publishing.');
+      toast.fromAlert('Missing Fields', 'Please fill in the title, body, category, and priority before publishing.');
       return;
     }
     setPublishing(true);
@@ -140,7 +144,7 @@ export default function CreateAnnouncementScreen() {
 
     if (!user) {
       setPublishing(false);
-      Alert.alert('Error', 'You must be logged in to publish an announcement.');
+      toast.fromAlert('Error', 'You must be logged in to publish an announcement.');
       return;
     }
 
@@ -169,7 +173,7 @@ export default function CreateAnnouncementScreen() {
           .from(bucketName)
           .upload(storagePath, binaryData, {
             contentType: pickedFile.mimeType,
-            upsert: true,
+            upsert: false,
           });
 
         if (uploadError) {
@@ -178,25 +182,25 @@ export default function CreateAnnouncementScreen() {
             .from(bucketName)
             .upload(storagePath, binaryData, {
               contentType: pickedFile.mimeType,
-              upsert: true,
+              upsert: false,
             });
 
           if (fallback.error) {
-            console.error('Storage upload failed:', uploadError, fallback.error);
+            log.error('Storage upload failed:', uploadError, fallback.error);
             setPublishing(false);
             setUploadProgress(null);
-            Alert.alert('Upload Failed', 'Could not upload attachment file. Please try again.');
+            toast.fromAlert('Upload Failed', 'Could not upload attachment file. Please try again.');
             return;
           }
         }
 
-        const { data: urlData } = supabase.storage.from(bucketName).getPublicUrl(storagePath);
-        uploadedAttachmentUrl = urlData?.publicUrl || null;
+        // Private bucket: store a reference; it's signed when someone opens it.
+        uploadedAttachmentUrl = makeStorageRef(bucketName, storagePath);
       } catch (err: any) {
-        console.error('File read/upload error:', err);
+        log.error('File read/upload error:', err);
         setPublishing(false);
         setUploadProgress(null);
-        Alert.alert('Attachment Error', err.message || 'Could not process the selected file.');
+        toast.fromAlert('Attachment Error', err.message || 'Could not process the selected file.');
         return;
       }
     }
@@ -217,8 +221,8 @@ export default function CreateAnnouncementScreen() {
     setUploadProgress(null);
 
     if (error) {
-      console.error('Publish Announcement Error:', error);
-      Alert.alert('Failed to Publish', error.message);
+      log.error('Publish Announcement Error:', error);
+      toast.fromAlert('Failed to Publish', error.message);
       return;
     }
 
@@ -248,27 +252,27 @@ export default function CreateAnnouncementScreen() {
 
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
+        <HeaderButton accessibilityLabel="Go back"
           style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
           <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
+        </HeaderButton>
 
         <View style={styles.headerCenter}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>New Announcement</Text>
           <Text style={[styles.headerSub, { color: colors.textSecondary }]}>Course Rep only</Text>
         </View>
 
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[styles.publishBtn, (!isValid || publishing) && styles.publishBtnDisabled]}
           onPress={(e) => handlePublish(getAnchorFromEvent(e))}
           activeOpacity={0.8}
           disabled={publishing || !isValid}
         >
           {publishing ? (
-            <ActivityIndicator size="small" color="#ffffff" />
+            <ArcSpinner size={16} color="#ffffff" />
           ) : (
             <Send size={15} color="#ffffff" />
           )}
@@ -294,8 +298,8 @@ export default function CreateAnnouncementScreen() {
           <Text style={[styles.label, { color: colors.textSecondary }]}>
             Category <Text style={styles.required}>*</Text>
           </Text>
-          <TouchableOpacity
-            style={[styles.selectorBtn, { backgroundColor: colors.card, borderColor: category ? '#2563eb' : colors.cardBorder }]}
+          <TouchableOpacity accessibilityRole="button"
+            style={[styles.selectorBtn, { backgroundColor: colors.card, borderColor: category ? '#171717' : colors.cardBorder }]}
             onPress={() => { setShowCatPicker((v) => !v); setShowPrioPicker(false); }}
             activeOpacity={0.8}
           >
@@ -308,7 +312,7 @@ export default function CreateAnnouncementScreen() {
           {showCatPicker && (
             <View style={[styles.pickerDropdown, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               {categoryOptions.map((cat) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={cat}
                   style={[
                     styles.pickerOption,
@@ -318,10 +322,10 @@ export default function CreateAnnouncementScreen() {
                   onPress={() => { setCategory(cat); setShowCatPicker(false); }}
                   activeOpacity={0.7}
                 >
-                  <Text style={[styles.pickerOptionText, { color: category === cat ? '#2563eb' : colors.text }]}>
+                  <Text style={[styles.pickerOptionText, { color: category === cat ? '#171717' : colors.text }]}>
                     {cat}
                   </Text>
-                  {category === cat && <CheckCircle2 size={16} color="#2563eb" />}
+                  {category === cat && <CheckCircle2 size={16} color={colors.primary} />}
                 </TouchableOpacity>
               ))}
             </View>
@@ -331,7 +335,7 @@ export default function CreateAnnouncementScreen() {
           <Text style={[styles.label, { color: colors.textSecondary, marginTop: 18 }]}>
             Priority <Text style={styles.required}>*</Text>
           </Text>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[styles.selectorBtn, { backgroundColor: colors.card, borderColor: priority ? selectedPriority!.color : colors.cardBorder }]}
             onPress={() => { setShowPrioPicker((v) => !v); setShowCatPicker(false); }}
             activeOpacity={0.8}
@@ -350,7 +354,7 @@ export default function CreateAnnouncementScreen() {
               {priorityOptions.map((opt) => {
                 const Icon = opt.icon;
                 return (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={opt.value}
                     style={[
                       styles.pickerOption,
@@ -375,7 +379,7 @@ export default function CreateAnnouncementScreen() {
           <Text style={[styles.label, { color: colors.textSecondary, marginTop: 18 }]}>
             Title <Text style={styles.required}>*</Text>
           </Text>
-          <View style={[styles.inputWrap, { backgroundColor: colors.card, borderColor: title ? '#2563eb' : colors.cardBorder }]}>
+          <View style={[styles.inputWrap, { backgroundColor: colors.card, borderColor: title ? '#171717' : colors.cardBorder }]}>
             <TextInput
               style={[styles.titleInput, { color: colors.text }]}
               placeholder="e.g. Mid-Semester Exams — Timetable Released"
@@ -392,7 +396,7 @@ export default function CreateAnnouncementScreen() {
           <Text style={[styles.label, { color: colors.textSecondary, marginTop: 14 }]}>
             Message <Text style={styles.required}>*</Text>
           </Text>
-          <View style={[styles.inputWrap, styles.bodyWrap, { backgroundColor: colors.card, borderColor: body ? '#2563eb' : colors.cardBorder }]}>
+          <View style={[styles.inputWrap, styles.bodyWrap, { backgroundColor: colors.card, borderColor: body ? '#171717' : colors.cardBorder }]}>
             <TextInput
               style={[styles.bodyInput, { color: colors.text }]}
               placeholder="Write your announcement here…"
@@ -408,33 +412,33 @@ export default function CreateAnnouncementScreen() {
 
           {/* Options Row */}
           <View style={styles.optionsRow}>
-            <TouchableOpacity
-              style={[styles.optionChip, { backgroundColor: colors.card, borderColor: pinned ? '#2563eb' : colors.cardBorder }]}
+            <TouchableOpacity accessibilityRole="button"
+              style={[styles.optionChip, { backgroundColor: colors.card, borderColor: pinned ? '#171717' : colors.cardBorder }]}
               onPress={() => setPinned((v) => !v)}
               activeOpacity={0.8}
             >
               <Text style={{ fontSize: 14 }}>📌</Text>
-              <Text style={[styles.optionChipText, { color: pinned ? '#2563eb' : colors.textSecondary }]}>
+              <Text style={[styles.optionChipText, { color: pinned ? '#171717' : colors.textSecondary }]}>
                 {pinned ? 'Pinned' : 'Pin'}
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[
                 styles.optionChip,
                 {
                   backgroundColor: colors.card,
-                  borderColor: pickedFile ? '#10b981' : colors.cardBorder,
+                  borderColor: pickedFile ? '#3f9f86' : colors.cardBorder,
                 },
               ]}
               onPress={handleAttach}
               activeOpacity={0.8}
             >
-              <Paperclip size={15} color={pickedFile ? '#10b981' : colors.textSecondary} />
+              <Paperclip size={15} color={pickedFile ? '#3f9f86' : colors.textSecondary} />
               <Text
                 style={[
                   styles.optionChipText,
-                  { color: pickedFile ? '#10b981' : colors.textSecondary },
+                  { color: pickedFile ? '#3f9f86' : colors.textSecondary },
                 ]}
               >
                 {pickedFile ? 'Change Attachment' : 'Attach File'}
@@ -449,13 +453,13 @@ export default function CreateAnnouncementScreen() {
                 style={[
                   styles.attachmentImageWrap,
                   {
-                    backgroundColor: isDarkMode ? '#131313' : '#f8fafc',
-                    borderColor: isDarkMode ? '#242424' : '#e2e8f0',
+                    backgroundColor: isDarkMode ? '#131313' : '#f6f6f8',
+                    borderColor: isDarkMode ? '#242424' : '#ececef',
                   },
                 ]}
               >
                 <Image source={{ uri: pickedFile.uri }} style={styles.attachmentImagePreview} resizeMode="cover" />
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close"
                   onPress={handleRemoveAttachment}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   style={styles.attachmentImageRemoveBtn}
@@ -473,8 +477,8 @@ export default function CreateAnnouncementScreen() {
                   },
                 ]}
               >
-                <View style={[styles.attachmentIconBox, { backgroundColor: isDarkMode ? '#1e293b' : '#dcfce7' }]}>
-                  <FileText size={16} color="#10b981" />
+                <View style={[styles.attachmentIconBox, { backgroundColor: isDarkMode ? '#26262d' : '#dcfce7' }]}>
+                  <FileText size={16} color="#3f9f86" />
                 </View>
 
                 <View style={{ flex: 1, marginRight: 8 }}>
@@ -491,10 +495,10 @@ export default function CreateAnnouncementScreen() {
                   ) : null}
                 </View>
 
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close"
                   onPress={handleRemoveAttachment}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  style={[styles.attachmentRemoveBtn, { backgroundColor: isDarkMode ? '#222222' : '#e2e8f0' }]}
+                  style={[styles.attachmentRemoveBtn, { backgroundColor: isDarkMode ? '#222222' : '#ececef' }]}
                 >
                   <X size={13} color={colors.textSecondary} />
                 </TouchableOpacity>
@@ -505,9 +509,9 @@ export default function CreateAnnouncementScreen() {
           {/* Live Preview Card */}
           {(title.length > 0 || body.length > 0) && (
             <View style={[styles.previewCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.previewLabel, { color: colors.textMuted }]}>PREVIEW</Text>
+              <Text style={[styles.previewLabel, { color: colors.textMuted }]}>Preview</Text>
               {category && (
-                <Text style={styles.previewCategory}>{category}</Text>
+                <Text style={[styles.previewCategory, { color: colors.text }]}>{category}</Text>
               )}
               <Text style={[styles.previewTitle, { color: title ? colors.text : colors.textMuted }]}>
                 {title || 'Untitled announcement…'}
@@ -523,7 +527,7 @@ export default function CreateAnnouncementScreen() {
                   <Image source={{ uri: pickedFile.uri }} style={styles.previewImage} resizeMode="cover" />
                 ) : (
                   <View style={styles.previewAttachmentRow}>
-                    <Paperclip size={12} color="#10b981" />
+                    <Paperclip size={12} color="#3f9f86" />
                     <Text style={styles.previewAttachmentText} numberOfLines={1}>
                       Attachment: {pickedFile.name}
                     </Text>
@@ -543,14 +547,14 @@ export default function CreateAnnouncementScreen() {
           )}
 
           {/* Publish Button */}
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[styles.publishBottomBtn, (!isValid || publishing) && styles.publishBtnDisabled]}
             onPress={(e) => handlePublish(getAnchorFromEvent(e))}
             activeOpacity={0.85}
             disabled={publishing || !isValid}
           >
             {publishing ? (
-              <ActivityIndicator size="small" color="#ffffff" />
+              <ArcSpinner size={18} color="#ffffff" />
             ) : (
               <Send size={18} color="#ffffff" />
             )}
@@ -575,7 +579,7 @@ export default function CreateAnnouncementScreen() {
           {
             key: 'done',
             label: 'Done',
-            icon: <CheckCircle2 size={19} color="#10b981" />,
+            icon: <CheckCircle2 size={19} color="#3f9f86" />,
             onPress: () => router.back(),
           },
         ]}
@@ -598,25 +602,25 @@ const styles = StyleSheet.create({
   backBtn: {
     width: 38,
     height: 38,
-    borderRadius: 11,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCenter: { flex: 1 },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
+  headerTitle: { fontSize: 17, fontWeight: '600' },
   headerSub: { fontSize: 12, fontWeight: '500', marginTop: 1 },
 
   publishBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 999,
   },
-  publishBtnDisabled: { backgroundColor: '#2563eb' },
+  publishBtnDisabled: { backgroundColor: '#171717' },
   publishBtnText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
 
   content: { paddingHorizontal: 16, paddingTop: 20 },
@@ -626,9 +630,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.5,
     marginBottom: 8,
-    textTransform: 'uppercase',
   },
-  required: { color: '#ef4444' },
+  required: { color: '#e0605a' },
 
   selectorBtn: {
     flexDirection: 'row',
@@ -660,7 +663,7 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     borderBottomWidth: 1,
   },
-  pickerOptionActive: { backgroundColor: '#eff6ff' },
+  pickerOptionActive: { backgroundColor: '#f4f4f5' },
   pickerOptionText: { fontSize: 14, fontWeight: '600' },
 
   inputWrap: {
@@ -708,7 +711,7 @@ const styles = StyleSheet.create({
     right: 8,
     width: 26,
     height: 26,
-    borderRadius: 13,
+    borderRadius: 999,
     backgroundColor: 'rgba(0, 0, 0, 0.65)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -748,7 +751,7 @@ const styles = StyleSheet.create({
   attachmentRemoveBtn: {
     width: 24,
     height: 24,
-    borderRadius: 12,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -765,20 +768,20 @@ const styles = StyleSheet.create({
   },
   previewAttachmentText: {
     fontSize: 11,
-    color: '#10b981',
+    color: '#3f9f86',
     fontWeight: '600',
   },
 
   previewCard: {
     borderWidth: 1.5,
-    borderRadius: 16,
+    borderRadius: 24,
     padding: 16,
     marginTop: 6,
     marginBottom: 20,
   },
-  previewLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1, marginBottom: 8 },
-  previewCategory: { fontSize: 11, fontWeight: '800', color: '#2563eb', letterSpacing: 0.7, marginBottom: 4 },
-  previewTitle: { fontSize: 15, fontWeight: '800', lineHeight: 21, marginBottom: 6 },
+  previewLabel: { fontSize: 10, fontWeight: '600', letterSpacing: 0.2, marginBottom: 8 },
+  previewCategory: { fontSize: 11, fontWeight: '600', color: '#171717', letterSpacing: 0.2, marginBottom: 4 },
+  previewTitle: { fontSize: 15, fontWeight: '600', lineHeight: 21, marginBottom: 6 },
   previewBody: { fontSize: 14, lineHeight: 20, marginBottom: 10 },
   previewPriorityTag: {
     flexDirection: 'row',
@@ -797,14 +800,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     borderRadius: 999,
     paddingVertical: 17,
-    shadowColor: '#2563eb',
+    shadowColor: '#171717',
     shadowOpacity: 0.35,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  publishBottomText: { fontSize: 16, fontWeight: '800', color: '#ffffff' },
+  publishBottomText: { fontSize: 16, fontWeight: '600', color: '#ffffff' },
 });

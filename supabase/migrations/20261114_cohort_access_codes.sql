@@ -36,27 +36,8 @@ CREATE POLICY "Allow reps to create access codes"
     TO authenticated
     WITH CHECK (true);
 
--- Pre-seed standard programme access codes across all major academic faculties
-INSERT INTO public.cohort_access_codes (code, department, programme_name, year_level, role_granted)
-VALUES
-    ('LAW-100', 'Faculty of Law', 'LL.B. Law', 'Level 100', 'student'),
-    ('LAW-300', 'Faculty of Law', 'LL.B. Law', 'Level 300', 'student'),
-    ('MED-100', 'College of Medicine', 'MBBS Medicine & Surgery', 'Level 100', 'student'),
-    ('MED-400', 'College of Medicine', 'MBBS Medicine & Surgery', 'Level 400', 'student'),
-    ('ENG-100', 'Faculty of Engineering', 'B.Eng. General Engineering', 'Level 100', 'student'),
-    ('ENG-200', 'Faculty of Engineering', 'B.Eng. Mechanical Engineering', 'Level 200', 'student'),
-    ('ENG-400', 'Faculty of Engineering', 'B.Eng. Electrical Engineering', 'Level 400', 'student'),
-    ('CS-100', 'Faculty of Computing', 'B.Sc. Computer Science', 'Level 100', 'student'),
-    ('CS-300', 'Faculty of Computing', 'B.Sc. Computer Science', 'Level 300', 'student'),
-    ('NUR-200', 'Faculty of Nursing Science', 'B.N.Sc. Nursing Science', 'Level 200', 'student'),
-    ('PHARM-300', 'Faculty of Pharmacy', 'Pharm.D. Pharmacy', 'Level 300', 'student'),
-    ('ACC-200', 'Faculty of Management', 'B.Sc. Accounting', 'Level 200', 'student'),
-    ('BUS-300', 'Faculty of Management', 'B.Sc. Business Administration', 'Level 300', 'student'),
-    ('MASS-200', 'Faculty of Arts', 'B.A. Mass Communication', 'Level 200', 'student'),
-    ('ECON-300', 'Faculty of Social Sciences', 'B.Sc. Economics', 'Level 300', 'student'),
-    ('ADMIN-REP-2026', 'Faculty Administration', 'Course Representative Hub', 'All Levels', 'rep'),
-    ('LECTA-2026', 'General Studies', 'Universal Campus Student Hub', 'All Levels', 'student')
-ON CONFLICT (code) DO NOTHING;
+-- NOTE: no access codes are seeded here. Codes are secrets: create them in the SQL editor
+-- (never in git). See 20261201_critical_security_fixes.sql and the README.
 
 -- ==============================================================================
 -- 4. SERVER-SIDE PROCEDURE: APPLY COHORT ACCESS CODE

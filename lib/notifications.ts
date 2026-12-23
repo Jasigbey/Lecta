@@ -2,6 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { supabase } from './supabase';
 import { safeStorage } from './storage';
+import { log } from '../lib/logger';
 
 /**
  * Check if the user has enabled notifications in Settings.
@@ -61,17 +62,17 @@ export async function registerForPushNotificationsAsync(userId?: string): Promis
     }
 
     if (finalStatus !== 'granted') {
-      console.log('Push notification permission not granted');
+      log.debug('Push notification permission not granted');
       return null;
     }
 
     // 3. Android High-Importance Notification Channels
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('lecta-default', {
-        name: 'Lecta Alerts & Notices',
+        name: 'Echo Alerts & Notices',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#2563eb',
+        lightColor: '#171717',
         sound: 'default',
         enableVibrate: true,
         showBadge: true,
@@ -81,7 +82,7 @@ export async function registerForPushNotificationsAsync(userId?: string): Promis
         name: 'Urgent Announcements',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 500, 200, 500],
-        lightColor: '#ef4444',
+        lightColor: '#e0605a',
         sound: 'default',
         enableVibrate: true,
         showBadge: true,
@@ -91,7 +92,7 @@ export async function registerForPushNotificationsAsync(userId?: string): Promis
         name: 'Academic Deadlines & Lectures',
         importance: Notifications.AndroidImportance.HIGH,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#f59e0b',
+        lightColor: '#c8703c',
         sound: 'default',
         enableVibrate: true,
         showBadge: true,
@@ -114,11 +115,11 @@ export async function registerForPushNotificationsAsync(userId?: string): Promis
 
       return pushToken;
     } catch (tokenErr) {
-      console.log('Could not get push token (simulator or EAS config required for remote push):', tokenErr);
+      log.debug('Could not get push token (simulator or EAS config required for remote push):', tokenErr);
       return null;
     }
   } catch (err) {
-    console.error('Error during push notification registration:', err);
+    log.error('Error during push notification registration:', err);
     return null;
   }
 }
@@ -145,13 +146,13 @@ export async function sendInstantNotification(
         data: data || {},
         sound: 'default',
         priority: Notifications.AndroidNotificationPriority.HIGH,
-        color: '#2563eb',
+        color: '#171717',
         badge: 1,
       },
       trigger: null,
     });
   } catch (err) {
-    console.error('Error scheduling instant notification:', err);
+    log.error('Error scheduling instant notification:', err);
   }
 }
 
@@ -180,7 +181,8 @@ export async function scheduleLocalNotification(
   body: string,
   secondsFromNow: number,
   data?: Record<string, any>,
-  channelId: string = 'lecta-default'
+  channelId: string = 'lecta-default',
+  identifier?: string
 ) {
   if (Platform.OS === 'web' || secondsFromNow <= 0) return;
 
@@ -188,14 +190,17 @@ export async function scheduleLocalNotification(
   if (!isEnabled) return;
 
   try {
+    // Passing a stable `identifier` makes this idempotent: scheduling again with the
+    // same identifier replaces the pending request instead of adding another one.
     const id = await Notifications.scheduleNotificationAsync({
+      ...(identifier ? { identifier } : {}),
       content: {
         title,
         body,
         data: data || {},
         sound: 'default',
         priority: Notifications.AndroidNotificationPriority.HIGH,
-        color: '#2563eb',
+        color: '#171717',
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
@@ -205,7 +210,7 @@ export async function scheduleLocalNotification(
 
     return id;
   } catch (err) {
-    console.error('Error scheduling local notification:', err);
+    log.error('Error scheduling local notification:', err);
   }
 }
 
@@ -217,7 +222,20 @@ export async function cancelScheduledNotification(identifier: string) {
   try {
     await Notifications.cancelScheduledNotificationAsync(identifier);
   } catch (err) {
-    console.error('Error canceling scheduled notification:', err);
+    log.error('Error canceling scheduled notification:', err);
+  }
+}
+
+/**
+ * List every notification currently scheduled on this device.
+ */
+export async function getScheduledNotifications(): Promise<Notifications.NotificationRequest[]> {
+  if (Platform.OS === 'web') return [];
+  try {
+    return await Notifications.getAllScheduledNotificationsAsync();
+  } catch (err) {
+    log.error('Error reading scheduled notifications:', err);
+    return [];
   }
 }
 
@@ -229,6 +247,6 @@ export async function cancelAllScheduledNotifications() {
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
   } catch (e) {
-    console.error('Error canceling notifications:', e);
+    log.error('Error canceling notifications:', e);
   }
 }

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Page with folded corner -->
+  <path d="M300 210 H600 L734 344 V814 H300 Z" fill="#ffffff"/>
+  <path d="M600 210 V344 H734 Z" fill="#9ca3af"/>
+  <!-- Blue text lines -->
+  <g stroke="#2563eb" stroke-width="40" stroke-linecap="round">
+    <path d="M380 480 H654"/>
+    <path d="M380 590 H654"/>
+    <path d="M380 700 H540"/>
+  </g>
+</svg>

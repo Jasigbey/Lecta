@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Ring -->
+  <circle cx="512" cy="512" r="230" fill="none" stroke="#ffffff" stroke-width="64"/>
+  <!-- Blue dot orbiting the ring -->
+  <circle cx="675" cy="349" r="62" fill="#2563eb" stroke="#0a0a0a" stroke-width="22"/>
+</svg>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { PopModal, PopCard } from '../common/PopModal';
 import {
-  Modal,
   View,
   Text,
   TouchableOpacity,
@@ -25,6 +25,7 @@ import {
 import { Message } from '../../types/chat';
 import { parseMessageContent, formatLastMessagePreview } from '../../lib/chat-attachments';
 
+import { PressableScale } from '../common/PressableScale';
 const PRIMARY_EMOJIS = ['❤️', '👍', '👎', '🔥', '🥰', '👏', '😄'];
 const EXTRA_EMOJIS = ['😂', '😮', '😢', '🎉', '🙏', '💯', '🤔'];
 
@@ -116,10 +117,8 @@ export function MessageContextModal({
     : PRIMARY_EMOJIS;
 
   return (
-    <Modal
+    <PopModal
       visible={visible}
-      transparent
-      animationType="fade"
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
@@ -129,7 +128,7 @@ export function MessageContextModal({
           blurMethod="dimezisBlurViewSdk31Plus"
           style={StyleSheet.absoluteFill}
         />
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[
             StyleSheet.absoluteFill,
             { backgroundColor: isDarkMode ? 'rgba(0,0,0,0.45)' : 'rgba(15,23,42,0.22)' },
@@ -138,7 +137,7 @@ export function MessageContextModal({
           onPress={onClose}
         />
 
-        <View
+        <PopCard
           pointerEvents="box-none"
           onLayout={(ev) => {
             const h = ev.nativeEvent.layout.height;
@@ -179,7 +178,7 @@ export function MessageContextModal({
                 const reactedByMe =
                   !!currentUserId && (reactions[emoji] || []).includes(currentUserId);
                 return (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={emoji}
                     onPress={() => {
                       onReact(message, emoji);
@@ -190,8 +189,8 @@ export function MessageContextModal({
                       styles.emojiBtn,
                       reactedByMe && {
                         backgroundColor: isDarkMode
-                          ? 'rgba(37, 99, 235, 0.35)'
-                          : 'rgba(37, 99, 235, 0.14)',
+                          ? 'rgba(115, 115, 115, 0.35)'
+                          : 'rgba(115, 115, 115, 0.14)',
                       },
                     ]}
                   >
@@ -200,7 +199,7 @@ export function MessageContextModal({
                 );
               })}
             </ScrollView>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               onPress={() => setExpandedEmojis((prev) => !prev)}
               style={[
                 styles.expandBtn,
@@ -225,7 +224,7 @@ export function MessageContextModal({
             style={[
               styles.previewBubble,
               isMe
-                ? { backgroundColor: '#2563eb' }
+                ? { backgroundColor: '#171717' }
                 : { backgroundColor: colors.card, borderColor: colors.cardBorder, borderWidth: 1 },
             ]}
           >
@@ -262,7 +261,7 @@ export function MessageContextModal({
               style={StyleSheet.absoluteFill}
             />
 
-            <TouchableOpacity
+            <PressableScale accessibilityRole="button"
               style={styles.menuItem}
               onPress={() => {
                 onClose();
@@ -272,10 +271,10 @@ export function MessageContextModal({
             >
               <Reply size={19} color={colors.text} />
               <Text style={[styles.menuLabel, { color: colors.text }]}>Reply</Text>
-            </TouchableOpacity>
+            </PressableScale>
 
             {!!previewText && (
-              <TouchableOpacity
+              <PressableScale accessibilityRole="button"
                 style={styles.menuItem}
                 onPress={() => {
                   onClose();
@@ -285,11 +284,11 @@ export function MessageContextModal({
               >
                 <Copy size={19} color={colors.text} />
                 <Text style={[styles.menuLabel, { color: colors.text }]}>Copy</Text>
-              </TouchableOpacity>
+              </PressableScale>
             )}
 
             {canEdit && (
-              <TouchableOpacity
+              <PressableScale accessibilityRole="button"
                 style={styles.menuItem}
                 onPress={() => {
                   onClose();
@@ -299,10 +298,10 @@ export function MessageContextModal({
               >
                 <Edit2 size={19} color={colors.text} />
                 <Text style={[styles.menuLabel, { color: colors.text }]}>Edit</Text>
-              </TouchableOpacity>
+              </PressableScale>
             )}
 
-            <TouchableOpacity
+            <PressableScale accessibilityRole="button"
               style={styles.menuItem}
               onPress={() => {
                 onClose();
@@ -314,9 +313,9 @@ export function MessageContextModal({
               <Text style={[styles.menuLabel, { color: colors.text }]}>
                 {isPinned ? 'Unpin' : 'Pin'}
               </Text>
-            </TouchableOpacity>
+            </PressableScale>
 
-            <TouchableOpacity
+            <PressableScale accessibilityRole="button"
               style={styles.menuItem}
               onPress={() => {
                 onClose();
@@ -326,10 +325,10 @@ export function MessageContextModal({
             >
               <Forward size={19} color={colors.text} />
               <Text style={[styles.menuLabel, { color: colors.text }]}>Forward</Text>
-            </TouchableOpacity>
+            </PressableScale>
 
             {isMe && (
-              <TouchableOpacity
+              <PressableScale accessibilityRole="button"
                 style={styles.menuItem}
                 onPress={() => {
                   onClose();
@@ -337,14 +336,14 @@ export function MessageContextModal({
                 }}
                 activeOpacity={0.7}
               >
-                <Trash2 size={19} color="#ef4444" />
-                <Text style={[styles.menuLabel, { color: '#ef4444' }]}>Delete</Text>
-              </TouchableOpacity>
+                <Trash2 size={19} color="#e0605a" />
+                <Text style={[styles.menuLabel, { color: '#e0605a' }]}>Delete</Text>
+              </PressableScale>
             )}
 
             <View style={[styles.menuDivider, { backgroundColor: dividerColor }]} />
 
-            <TouchableOpacity
+            <PressableScale accessibilityRole="button"
               style={styles.menuItem}
               onPress={() => {
                 onClose();
@@ -354,11 +353,11 @@ export function MessageContextModal({
             >
               <CheckCircle2 size={19} color={colors.text} />
               <Text style={[styles.menuLabel, { color: colors.text }]}>Select</Text>
-            </TouchableOpacity>
+            </PressableScale>
           </View>
-        </View>
+        </PopCard>
       </View>
-    </Modal>
+    </PopModal>
   );
 }
 
@@ -391,7 +390,7 @@ const styles = StyleSheet.create({
   emojiBtn: {
     width: 36,
     height: 36,
-    borderRadius: 18,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -401,7 +400,7 @@ const styles = StyleSheet.create({
   expandBtn: {
     width: 28,
     height: 28,
-    borderRadius: 14,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 2,
@@ -425,7 +424,7 @@ const styles = StyleSheet.create({
   },
   menuCard: {
     width: 236,
-    borderRadius: 22,
+    borderRadius: 24,
     borderWidth: 1,
     overflow: 'hidden',
     paddingVertical: 6,

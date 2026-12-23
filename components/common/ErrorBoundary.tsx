@@ -11,6 +11,7 @@ import {
 import { AlertTriangle, RefreshCw, Home, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
+import { log } from '../../lib/logger';
 
 interface ErrorFallbackProps {
   error: Error | null;
@@ -25,7 +26,7 @@ function ErrorFallbackView({
   errorInfo,
   onReset,
   title = 'Something Went Wrong',
-  subtitle = "Lecta encountered an unexpected issue while rendering this screen. Your data is safe.",
+  subtitle = "Echo encountered an unexpected issue while rendering this screen. Your data is safe.",
 }: ErrorFallbackProps) {
   const { colors, isDarkMode } = useTheme();
   const [showDetails, setShowDetails] = React.useState(false);
@@ -60,7 +61,7 @@ function ErrorFallbackView({
               },
             ]}
           >
-            <AlertTriangle size={36} color="#ef4444" strokeWidth={2.2} />
+            <AlertTriangle size={36} color={colors.danger} strokeWidth={2.2} />
           </View>
         </View>
 
@@ -72,16 +73,16 @@ function ErrorFallbackView({
 
         {/* Action Buttons */}
         <View style={styles.actionGroup}>
-          <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: '#2563eb' }]}
+          <TouchableOpacity accessibilityRole="button"
+            style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
             onPress={onReset}
             activeOpacity={0.85}
           >
-            <RefreshCw size={17} color="#ffffff" />
-            <Text style={styles.primaryBtnText}>Try Again</Text>
+            <RefreshCw size={17} color={colors.onPrimary} />
+            <Text style={[styles.primaryBtnText, { color: colors.onPrimary }]}>Try Again</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[
               styles.secondaryBtn,
               {
@@ -94,7 +95,7 @@ function ErrorFallbackView({
           >
             <Home size={17} color={colors.text} />
             <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
-              Return to Dashboard
+              Return to Home
             </Text>
           </TouchableOpacity>
         </View>
@@ -102,7 +103,7 @@ function ErrorFallbackView({
         {/* Technical Error Details Accordion */}
         {error && (
           <View style={styles.detailsContainer}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[
                 styles.detailsHeader,
                 {
@@ -128,12 +129,12 @@ function ErrorFallbackView({
                 style={[
                   styles.detailsBox,
                   {
-                    backgroundColor: isDarkMode ? '#0a0a0a' : '#f8fafc',
+                    backgroundColor: isDarkMode ? '#0a0a0a' : '#f6f6f8',
                     borderColor: colors.cardBorder,
                   },
                 ]}
               >
-                <Text style={[styles.errorName, { color: '#ef4444' }]}>
+                <Text style={[styles.errorName, { color: colors.danger }]}>
                   {error.name}: {error.message}
                 </Text>
                 {error.stack && (
@@ -141,7 +142,7 @@ function ErrorFallbackView({
                     <Text
                       style={[
                         styles.stackText,
-                        { color: isDarkMode ? '#a3a3a3' : '#64748b' },
+                        { color: isDarkMode ? '#a3a3a3' : '#5f5f6b' },
                       ]}
                     >
                       {error.stack}
@@ -153,7 +154,7 @@ function ErrorFallbackView({
                     <Text
                       style={[
                         styles.stackText,
-                        { color: isDarkMode ? '#737373' : '#94a3b8' },
+                        { color: isDarkMode ? '#737373' : '#a1a1aa' },
                       ]}
                     >
                       {errorInfo.componentStack}
@@ -198,11 +199,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    log.error('Unhandled render error', error);
     this.setState({ errorInfo });
     if (this.props.onCatch) {
       this.props.onCatch(error, errorInfo);
     }
-    console.error('Lecta [ErrorBoundary] caught error:', error, errorInfo);
+    log.error('Echo [ErrorBoundary] caught error:', error, errorInfo);
   }
 
   resetError = () => {
@@ -283,7 +285,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 22,
-    fontWeight: '800',
+    fontWeight: '600',
     textAlign: 'center',
     marginBottom: 8,
   },
@@ -308,7 +310,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 14,
     borderRadius: 999,
-    shadowColor: '#2563eb',
+    shadowColor: '#171717',
     shadowOpacity: 0.3,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
@@ -316,7 +318,7 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '600',
     color: '#ffffff',
   },
   secondaryBtn: {
@@ -353,12 +355,12 @@ const styles = StyleSheet.create({
   detailsBox: {
     marginTop: 8,
     padding: 12,
-    borderRadius: 12,
+    borderRadius: 24,
     borderWidth: 1,
   },
   errorName: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   stackText: {

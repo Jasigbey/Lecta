@@ -97,7 +97,7 @@ export function LinkifiedText({
 
 const styles = StyleSheet.create({
   link: {
-    color: '#2563eb',
+    color: '#5b5bd6',
     textDecorationLine: 'underline',
   },
 });

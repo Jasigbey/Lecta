@@ -6,6 +6,10 @@ import { router } from 'expo-router';
 import { encode } from 'base64-arraybuffer';
 import { safeStorage } from './storage';
 import { openLink } from './open-link';
+import { safeJsonParse } from '../lib/safe-json';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
+import { resolveFileUrl } from './chat-files';
 
 export interface OfflineFileRecord {
   docId: string;
@@ -37,9 +41,9 @@ export function formatBytes(bytes: number): string {
 export const getOfflineFilesMap = async (): Promise<Record<string, OfflineFileRecord>> => {
   try {
     const data = await safeStorage.getItem(STORAGE_KEY);
-    return data ? JSON.parse(data) : {};
+    return safeJsonParse(data, {});
   } catch (e) {
-    console.error('Error reading offline files map:', e);
+    log.error('Error reading offline files map:', e);
     return {};
   }
 };
@@ -48,7 +52,7 @@ export const saveOfflineFilesMap = async (map: Record<string, OfflineFileRecord>
   try {
     await safeStorage.setItem(STORAGE_KEY, JSON.stringify(map));
   } catch (e) {
-    console.error('Error saving offline files map:', e);
+    log.error('Error saving offline files map:', e);
   }
 };
 
@@ -84,7 +88,7 @@ export async function getOfflineStorageStats(): Promise<{
       fileCount: entries.length,
     };
   } catch (err) {
-    console.error('Error calculating offline storage:', err);
+    log.error('Error calculating offline storage:', err);
     return { totalBytes: 0, formattedSize: '0 B', fileCount: 0 };
   }
 }
@@ -105,7 +109,7 @@ export async function deleteOfflineFile(docId: string): Promise<boolean> {
     await saveOfflineFilesMap(map);
     return true;
   } catch (err) {
-    console.error('Error removing offline file:', err);
+    log.error('Error removing offline file:', err);
     return false;
   }
 }
@@ -128,9 +132,16 @@ export async function clearAllOfflineVault(): Promise<boolean> {
     await saveOfflineFilesMap({});
     return true;
   } catch (err) {
-    console.error('Error clearing offline vault:', err);
+    log.error('Error clearing offline vault:', err);
     return false;
   }
+}
+
+/** Stable per-URL id, so documents without an explicit id never share one offline-vault slot. */
+function urlToDocId(url: string): string {
+  let h = 5381;
+  for (let i = 0; i < url.length; i++) h = ((h * 33) ^ url.charCodeAt(i)) >>> 0;
+  return `url_${h.toString(36)}`;
 }
 
 /**
@@ -144,8 +155,17 @@ export async function previewDocumentInApp(
   docId?: string
 ): Promise<void> {
   if (!url) {
-    Alert.alert('No Link', 'This item does not have a valid URL.');
+    toast.fromAlert('No Link', 'This item does not have a valid URL.');
     return;
+  }
+  // Private files need a fresh signed link (skipped when already saved offline).
+  if (!localUri) {
+    try {
+      url = await resolveFileUrl(url);
+    } catch {
+      toast.fromAlert('Unavailable', "You don't have access to this file, or it no longer exists.");
+      return;
+    }
   }
 
   const docExtensions = [
@@ -165,7 +185,7 @@ export async function previewDocumentInApp(
         return;
       }
     } catch (shareErr) {
-      console.warn('Native local viewer error:', shareErr);
+      log.warn('Native local viewer error:', shareErr);
     }
   }
 
@@ -179,7 +199,7 @@ export async function previewDocumentInApp(
     router.push({
       pathname: '/document-reader',
       params: {
-        docId: docId || 'doc',
+        docId: docId || urlToDocId(url),
         url,
         name: filename,
         localUri: localUri || '',
@@ -204,11 +224,11 @@ export async function previewDocumentInApp(
 
     await WebBrowser.openBrowserAsync(viewerUrl, {
       presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
-      controlsColor: '#2563eb',
+      controlsColor: '#171717',
       toolbarColor: '#ffffff',
     });
   } catch (err) {
-    console.error('Preview error:', err);
+    log.error('Preview error:', err);
     await openLink(url);
   }
 }
@@ -236,7 +256,13 @@ export const downloadFileOffline = async (
   onProgress?: (progress: number) => void
 ): Promise<string | null> => {
   if (!url) {
-    Alert.alert('Download Error', 'Invalid file URL.');
+    toast.fromAlert('Download Error', 'Invalid file URL.');
+    return null;
+  }
+  try {
+    url = await resolveFileUrl(url);
+  } catch {
+    toast.fromAlert('Download Error', "You don't have access to this file, or it no longer exists.");
     return null;
   }
 
@@ -310,8 +336,8 @@ export const downloadFileOffline = async (
     onProgress?.(1);
     return localUri;
   } catch (e: any) {
-    console.error('Error downloading file offline:', e);
-    Alert.alert('Download Failed', e.message || 'Could not download the file. Please check your internet connection and try again.');
+    log.error('Error downloading file offline:', e);
+    toast.fromAlert('Download Failed', e.message || 'Could not download the file. Please check your internet connection and try again.');
     return null;
   }
 };
@@ -321,8 +347,16 @@ export const downloadFileOffline = async (
  */
 export const shareRemoteFile = async (url: string, filename: string): Promise<void> => {
   if (!url) {
-    Alert.alert('Error', 'No file URL available.');
+    toast.fromAlert('Error', 'No file URL available.');
     return;
+  }
+  if (!url.startsWith('file://')) {
+    try {
+      url = await resolveFileUrl(url);
+    } catch {
+      toast.fromAlert('Error', "You don't have access to this file.");
+      return;
+    }
   }
 
   try {
@@ -358,11 +392,11 @@ export const shareRemoteFile = async (url: string, filename: string): Promise<vo
 
     await Sharing.shareAsync(localUri, { dialogTitle: `Share ${filename}` });
   } catch (err: any) {
-    console.error('Share error:', err);
+    log.error('Share error:', err);
     try {
       await Linking.openURL(url);
     } catch {
-      Alert.alert('Share Failed', 'Could not share this file.');
+      toast.fromAlert('Share Failed', 'Could not share this file.');
     }
   }
 };

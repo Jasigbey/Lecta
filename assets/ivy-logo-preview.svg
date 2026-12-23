@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Leaf -->
+  <path d="M512 200 C760 330 790 620 512 820 C234 620 264 330 512 200 Z" fill="#ffffff"/>
+  <!-- Blue centre vein and stem -->
+  <path d="M512 300 V780" stroke="#2563eb" stroke-width="40" stroke-linecap="round" fill="none"/>
+  <path d="M512 520 L610 430 M512 620 L420 540" stroke="#2563eb" stroke-width="30" stroke-linecap="round" fill="none"/>
+</svg>

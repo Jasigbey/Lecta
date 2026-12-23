@@ -22,12 +22,13 @@ import {
   X,
   FileText,
   File,
-  BookOpen,
   Plus,
 } from 'lucide-react-native';
+import { Books3D as BookOpen } from '../components/common/Emoji3D';
 import { router } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { supabase } from '../lib/supabase';
+import { makeStorageRef, MATERIALS_BUCKET } from '../lib/chat-files';
 import * as DocumentPicker from 'expo-document-picker';
 import * as LegacyFS from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
@@ -35,6 +36,10 @@ import { sendInstantNotification } from '../lib/notifications';
 import { useCourses, Course } from '../lib/courses-data';
 import { CreateCourseModal } from '../components/courses/CreateCourseModal';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
+import { ArcSpinner } from '../components/common/ArcSpinner';
+import { HeaderButton } from '../components/common/HeaderButton';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
 
 type FileType = 'pdf' | 'pptx' | 'docx' | 'zip' | 'other';
 
@@ -94,10 +99,7 @@ export default function UploadMaterialScreen() {
       const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB limit to prevent Base64 memory exhaustion
 
       if (asset.size && asset.size > MAX_FILE_SIZE_BYTES) {
-        Alert.alert(
-          'File Too Large',
-          `The selected file is ${(asset.size / (1024 * 1024)).toFixed(1)} MB. The maximum upload size is 25 MB to protect mobile device memory.`
-        );
+        toast.fromAlert('File Too Large', `The selected file is ${(asset.size / (1024 * 1024)).toFixed(1)} MB. The maximum upload size is 25 MB to protect mobile device memory.`);
         return;
       }
 
@@ -121,19 +123,19 @@ export default function UploadMaterialScreen() {
       else if (ext === 'zip') setSelectedType('zip');
       else setSelectedType('other');
     } catch (e) {
-      Alert.alert('Error', 'Failed to pick file.');
+      toast.fromAlert('Error', 'Failed to pick file.');
     }
   };
 
   const handleUpload = async (anchor?: PopoverAnchor | null) => {
     if (!isValid) {
-      Alert.alert('Missing Fields', 'Please select a course, file type, and attach a file before uploading.');
+      toast.fromAlert('Missing Fields', 'Please select a course, file type, and attach a file before uploading.');
       return;
     }
 
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
-      Alert.alert('Error', 'You must be logged in to upload materials.');
+      toast.fromAlert('Error', 'You must be logged in to upload materials.');
       return;
     }
 
@@ -175,8 +177,8 @@ export default function UploadMaterialScreen() {
         }
       } catch (readErr: any) {
         setUploading(false);
-        console.error('File read error:', readErr);
-        Alert.alert('Upload Failed', 'Could not read the selected file.');
+        log.error('File read error:', readErr);
+        toast.fromAlert('Upload Failed', 'Could not read the selected file.');
         return;
       }
 
@@ -189,17 +191,13 @@ export default function UploadMaterialScreen() {
 
       if (storageError) {
         setUploading(false);
-        console.error('Storage Upload Error:', storageError);
-        Alert.alert('Upload Failed', storageError.message);
+        log.error('Storage Upload Error:', storageError);
+        toast.fromAlert('Upload Failed', storageError.message);
         return;
       }
 
-      // Get public URL
-      const { data: urlData } = supabase.storage
-        .from('course-materials')
-        .getPublicUrl(storagePath);
-
-      fileUrl = urlData?.publicUrl || storagePath;
+      // Private bucket: store a reference; it's signed when someone opens the file.
+      fileUrl = makeStorageRef(MATERIALS_BUCKET, storagePath);
     }
 
     const { error } = await supabase.from('course_materials').insert({
@@ -215,8 +213,8 @@ export default function UploadMaterialScreen() {
     setUploading(false);
 
     if (error) {
-      console.error('Upload Material Error:', error);
-      Alert.alert('Upload Failed', error.message);
+      log.error('Upload Material Error:', error);
+      toast.fromAlert('Upload Failed', error.message);
       return;
     }
 
@@ -244,26 +242,33 @@ export default function UploadMaterialScreen() {
 
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
+        <HeaderButton accessibilityLabel="Go back"
           style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
           <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
+        </HeaderButton>
 
         <View style={styles.headerCenter}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>Upload Material</Text>
           <Text style={[styles.headerSub, { color: colors.textSecondary }]}>Share files with your class</Text>
         </View>
 
-        <TouchableOpacity
-          style={[styles.uploadHeaderBtn, !isValid && styles.uploadBtnDisabled]}
+        <TouchableOpacity accessibilityRole="button"
+          style={[styles.uploadHeaderBtn, (!isValid || uploading) && styles.uploadBtnDisabled]}
           onPress={(e) => handleUpload(getAnchorFromEvent(e))}
           activeOpacity={0.8}
+          disabled={uploading}
         >
-          <Upload size={15} color="#ffffff" />
-          <Text style={styles.uploadHeaderBtnText}>Upload</Text>
+          {uploading ? (
+            <ArcSpinner size={15} color="#ffffff" />
+          ) : (
+            <Upload size={15} color="#ffffff" />
+          )}
+          <Text style={styles.uploadHeaderBtnText}>
+            {uploading ? 'Uploading...' : 'Upload'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -279,14 +284,14 @@ export default function UploadMaterialScreen() {
         >
 
           {/* File Drop Zone */}
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[
               styles.dropZone,
               {
                 backgroundColor: attachment
                   ? (isDarkMode ? '#0c2a1a' : '#f0fdf4')
-                  : (isDarkMode ? colors.card : '#f8faff'),
-                borderColor: attachment ? '#10b981' : colors.cardBorder,
+                  : (isDarkMode ? colors.card : '#f6f6f8'),
+                borderColor: attachment ? colors.success : colors.cardBorder,
               },
             ]}
             onPress={handlePickFile}
@@ -295,24 +300,24 @@ export default function UploadMaterialScreen() {
             {attachment ? (
               <>
                 <View style={[styles.dropZoneIcon, { backgroundColor: '#dcfce7' }]}>
-                  {getFileIcon(selectedType, '#10b981')}
+                  {getFileIcon(selectedType, colors.success)}
                 </View>
-                <Text style={[styles.dropZoneFileText, { color: '#10b981' }]} numberOfLines={1}>
+                <Text style={[styles.dropZoneFileText, { color: colors.success }]} numberOfLines={1}>
                   {attachment}
                 </Text>
                 <Text style={[styles.dropZoneHint, { color: colors.textMuted }]}>Tap to change file</Text>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close"
                   style={styles.removeAttachBtn}
                   onPress={() => setAttachment(null)}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <X size={16} color="#ef4444" />
+                  <X size={16} color={colors.danger} />
                 </TouchableOpacity>
               </>
             ) : (
               <>
-                <View style={[styles.dropZoneIcon, { backgroundColor: isDarkMode ? '#1a1a1a' : '#eff6ff' }]}>
-                  <Paperclip size={28} color="#2563eb" />
+                <View style={[styles.dropZoneIcon, { backgroundColor: isDarkMode ? '#1a1a1a' : '#f4f4f5' }]}>
+                  <Paperclip size={28} color={colors.primary} />
                 </View>
                 <Text style={[styles.dropZoneTitle, { color: colors.text }]}>Tap to attach a file</Text>
                 <Text style={[styles.dropZoneHint, { color: colors.textMuted }]}>
@@ -326,15 +331,15 @@ export default function UploadMaterialScreen() {
           <Text style={[styles.label, { color: colors.textSecondary }]}>
             Course <Text style={styles.required}>*</Text>
           </Text>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[
               styles.selectorBtn,
-              { backgroundColor: colors.card, borderColor: selectedCourse ? (course?.accent_color ?? '#2563eb') : colors.cardBorder },
+              { backgroundColor: colors.card, borderColor: selectedCourse ? (course?.accent_color ?? colors.primary) : colors.cardBorder },
             ]}
             onPress={() => { setShowCoursePicker((v) => !v); setShowTypePicker(false); }}
             activeOpacity={0.8}
           >
-            {course && <View style={[styles.courseDot, { backgroundColor: course.accent_color || '#2563eb' }]} />}
+            {course && <View style={[styles.courseDot, { backgroundColor: course.accent_color || colors.primary }]} />}
             <Text style={[styles.selectorText, { color: selectedCourse ? colors.text : colors.textMuted }]}>
               {course ? `${course.code} — ${course.title}` : 'Select a course…'}
             </Text>
@@ -349,7 +354,7 @@ export default function UploadMaterialScreen() {
                 </View>
               ) : (
                 courses.map((c) => (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={c.code}
                     style={[
                       styles.pickerOption,
@@ -359,7 +364,7 @@ export default function UploadMaterialScreen() {
                     onPress={() => { setSelectedCourse(c.code); setShowCoursePicker(false); }}
                     activeOpacity={0.7}
                   >
-                    <View style={[styles.courseDot, { backgroundColor: c.accent_color || '#2563eb' }]} />
+                    <View style={[styles.courseDot, { backgroundColor: c.accent_color || colors.primary }]} />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.pickerOptionCode, { color: c.accent_color || colors.primary }]}>{c.code}</Text>
                       <Text style={[styles.pickerOptionText, { color: colors.text }]}>{c.title}</Text>
@@ -370,10 +375,10 @@ export default function UploadMaterialScreen() {
               )}
 
               {/* Add New Course Button on the fly */}
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[
                   styles.pickerOption,
-                  { borderTopWidth: 1, borderTopColor: colors.cardBorder, backgroundColor: isDarkMode ? '#1e3a8a20' : '#eff6ff' },
+                  { borderTopWidth: 1, borderTopColor: colors.cardBorder, backgroundColor: isDarkMode ? '#73737320' : '#f4f4f5' },
                 ]}
                 onPress={() => {
                   setShowCoursePicker(false);
@@ -381,8 +386,8 @@ export default function UploadMaterialScreen() {
                 }}
                 activeOpacity={0.7}
               >
-                <Plus size={16} color="#2563eb" />
-                <Text style={{ fontSize: 13, fontWeight: '800', color: '#2563eb', marginLeft: 8 }}>
+                <Plus size={16} color={colors.primary} />
+                <Text style={{ fontSize: 13, fontWeight: '600', color: colors.primary, marginLeft: 8 }}>
                   + Add New Course
                 </Text>
               </TouchableOpacity>
@@ -393,10 +398,10 @@ export default function UploadMaterialScreen() {
           <Text style={[styles.label, { color: colors.textSecondary, marginTop: 18 }]}>
             File Type <Text style={styles.required}>*</Text>
           </Text>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[
               styles.selectorBtn,
-              { backgroundColor: colors.card, borderColor: selectedType ? '#2563eb' : colors.cardBorder },
+              { backgroundColor: colors.card, borderColor: selectedType ? colors.primary : colors.cardBorder },
             ]}
             onPress={() => { setShowTypePicker((v) => !v); setShowCoursePicker(false); }}
             activeOpacity={0.8}
@@ -410,7 +415,7 @@ export default function UploadMaterialScreen() {
           {showTypePicker && (
             <View style={[styles.pickerDropdown, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               {fileTypeOptions.map((opt) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={opt.value}
                   style={[
                     styles.pickerOption,
@@ -420,11 +425,11 @@ export default function UploadMaterialScreen() {
                   onPress={() => { setSelectedType(opt.value); setShowTypePicker(false); }}
                   activeOpacity={0.7}
                 >
-                  <Text style={[styles.pickerOptionText, { color: selectedType === opt.value ? '#2563eb' : colors.text, flex: 1 }]}>
+                  <Text style={[styles.pickerOptionText, { color: selectedType === opt.value ? colors.primary : colors.text, flex: 1 }]}>
                     {opt.label}
                     {opt.ext ? <Text style={{ color: colors.textMuted }}> {opt.ext}</Text> : null}
                   </Text>
-                  {selectedType === opt.value && <CheckCircle2 size={16} color="#2563eb" />}
+                  {selectedType === opt.value && <CheckCircle2 size={16} color={colors.primary} />}
                 </TouchableOpacity>
               ))}
             </View>
@@ -434,7 +439,7 @@ export default function UploadMaterialScreen() {
           <Text style={[styles.label, { color: colors.textSecondary, marginTop: 18 }]}>
             Display Title <Text style={[styles.optional, { color: colors.textMuted }]}>(optional)</Text>
           </Text>
-          <View style={[styles.inputWrap, { backgroundColor: colors.card, borderColor: title ? '#2563eb' : colors.cardBorder }]}>
+          <View style={[styles.inputWrap, { backgroundColor: colors.card, borderColor: title ? colors.primary : colors.cardBorder }]}>
             <TextInput
               style={[styles.textInput, { color: colors.text }]}
               placeholder="e.g. Week 4 Lecture Notes — Trees"
@@ -451,7 +456,7 @@ export default function UploadMaterialScreen() {
           <Text style={[styles.label, { color: colors.textSecondary, marginTop: 14 }]}>
             Description <Text style={[styles.optional, { color: colors.textMuted }]}>(optional)</Text>
           </Text>
-          <View style={[styles.inputWrap, styles.descWrap, { backgroundColor: colors.card, borderColor: description ? '#2563eb' : colors.cardBorder }]}>
+          <View style={[styles.inputWrap, styles.descWrap, { backgroundColor: colors.card, borderColor: description ? colors.primary : colors.cardBorder }]}>
             <TextInput
               style={[styles.descInput, { color: colors.text }]}
               placeholder="Add a short description to help classmates…"
@@ -467,17 +472,17 @@ export default function UploadMaterialScreen() {
 
           {/* Summary Preview */}
           {isValid && (
-            <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: course?.accent_color ?? '#2563eb' }]}>
-              <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>READY TO UPLOAD</Text>
+            <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: course?.accent_color ?? colors.primary }]}>
+              <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>Ready to upload</Text>
               <View style={styles.summaryRow}>
-                <View style={[styles.summaryIcon, { backgroundColor: (course?.accent_color ?? '#2563eb') + '20' }]}>
-                  {getFileIcon(selectedType, course?.accent_color ?? '#2563eb')}
+                <View style={[styles.summaryIcon, { backgroundColor: (course?.accent_color ?? colors.primary) + '20' }]}>
+                  {getFileIcon(selectedType, course?.accent_color ?? colors.primary)}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.summaryFileName, { color: colors.text }]} numberOfLines={1}>
                     {title || attachment}
                   </Text>
-                  <Text style={[styles.summaryCourse, { color: course?.accent_color ?? '#2563eb' }]}>
+                  <Text style={[styles.summaryCourse, { color: course?.accent_color ?? colors.primary }]}>
                     {course?.code} — {course?.title}
                   </Text>
                   <Text style={[styles.summaryType, { color: colors.textSecondary }]}>
@@ -489,13 +494,17 @@ export default function UploadMaterialScreen() {
           )}
 
           {/* Upload Button */}
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[styles.uploadBottomBtn, (!isValid || uploading) && styles.uploadBtnDisabled]}
             onPress={(e) => handleUpload(getAnchorFromEvent(e))}
             activeOpacity={0.85}
             disabled={uploading}
           >
-            <Upload size={18} color="#ffffff" />
+            {uploading ? (
+              <ArcSpinner size={18} color="#ffffff" />
+            ) : (
+              <Upload size={18} color="#ffffff" />
+            )}
             <Text style={styles.uploadBottomText}>
               {uploading ? 'Uploading...' : 'Upload to Course'}
             </Text>
@@ -523,7 +532,7 @@ export default function UploadMaterialScreen() {
           {
             key: 'done',
             label: 'Done',
-            icon: <CheckCircle2 size={19} color="#10b981" />,
+            icon: <CheckCircle2 size={19} color={colors.success} />,
             onPress: () => router.back(),
           },
           {
@@ -560,25 +569,25 @@ const styles = StyleSheet.create({
   backBtn: {
     width: 38,
     height: 38,
-    borderRadius: 11,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCenter: { flex: 1 },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
+  headerTitle: { fontSize: 17, fontWeight: '600' },
   headerSub: { fontSize: 12, fontWeight: '500', marginTop: 1 },
 
   uploadHeaderBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 999,
   },
-  uploadBtnDisabled: { backgroundColor: '#2563eb' },
+  uploadBtnDisabled: { backgroundColor: '#171717' },
   uploadHeaderBtnText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
 
   /* Content */
@@ -588,7 +597,7 @@ const styles = StyleSheet.create({
   dropZone: {
     borderWidth: 2,
     borderStyle: 'dashed',
-    borderRadius: 20,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 36,
@@ -625,9 +634,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.5,
     marginBottom: 8,
-    textTransform: 'uppercase',
   },
-  required: { color: '#ef4444' },
+  required: { color: '#e0605a' },
   optional: { fontSize: 11, fontWeight: '500', textTransform: 'none' },
 
   /* Selectors */
@@ -662,8 +670,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     gap: 10,
   },
-  pickerOptionActive: { backgroundColor: '#eff6ff' },
-  pickerOptionCode: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  pickerOptionActive: { backgroundColor: '#f4f4f5' },
+  pickerOptionCode: { fontSize: 11, fontWeight: '600', letterSpacing: 0.5 },
   pickerOptionText: { fontSize: 14, fontWeight: '600' },
 
   /* Inputs */
@@ -686,7 +694,7 @@ const styles = StyleSheet.create({
     marginTop: 20,
     marginBottom: 16,
   },
-  summaryLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1, marginBottom: 12 },
+  summaryLabel: { fontSize: 10, fontWeight: '600', letterSpacing: 0.2, marginBottom: 12 },
   summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   summaryIcon: {
     width: 52,
@@ -695,7 +703,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  summaryFileName: { fontSize: 14, fontWeight: '800', marginBottom: 3 },
+  summaryFileName: { fontSize: 14, fontWeight: '600', marginBottom: 3 },
   summaryCourse: { fontSize: 12, fontWeight: '700', marginBottom: 2 },
   summaryType: { fontSize: 12, fontWeight: '500' },
 
@@ -705,14 +713,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     borderRadius: 999,
     paddingVertical: 17,
-    shadowColor: '#2563eb',
+    shadowColor: '#171717',
     shadowOpacity: 0.35,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  uploadBottomText: { fontSize: 16, fontWeight: '800', color: '#ffffff' },
+  uploadBottomText: { fontSize: 16, fontWeight: '600', color: '#ffffff' },
 });

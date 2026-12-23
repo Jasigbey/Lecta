@@ -1,18 +1,22 @@
 {
   "expo": {
-    "name": "LECTA",
+    "name": "Echo",
     "slug": "Lecta",
     "version": "1.0.0",
     "scheme": "lecta",
     "orientation": "portrait",
-    "icon": "./assets/App_Logo.png",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "bundleIdentifier": "com.jasigbey09.Lecta"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#FFFFFF",
+        "backgroundColor": "#0A0A0A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -35,26 +39,31 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Lecta to access your photo library to send images in chat.",
-          "cameraPermission": "Allow Lecta to access your camera to take photos in chat."
+          "photosPermission": "Allow Echo to access your photo library to send images in chat.",
+          "cameraPermission": "Allow Echo to access your camera to take photos in chat."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Lecta to access your microphone for recording voice notes."
+          "microphonePermission": "Allow Echo to access your microphone for recording voice notes."
         }
       ],
       [
         "expo-splash-screen",
         {
-          "image": "./assets/splash-icon.png",
-          "imageWidth": 200,
+          "image": "./assets/App_Logo.png",
+          "imageWidth": 64,
           "resizeMode": "contain",
-          "backgroundColor": "#02327e"
+          "backgroundColor": "#f3f3f5",
+          "dark": {
+            "image": "./assets/App_Logo_dark.png",
+            "backgroundColor": "#0e0e11"
+          }
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      "@sentry/react-native"
     ],
     "extra": {
       "router": {
@@ -65,6 +74,14 @@
       "eas": {
         "projectId": "38234334-25a0-4a7c-bc45-92168c922f86"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/38234334-25a0-4a7c-bc45-92168c922f86",
+      "fallbackToCacheTimeout": 0,
+      "checkAutomatically": "ON_LOAD"
     }
   }
 }

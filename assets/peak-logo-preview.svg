@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Two peaks -->
+  <path d="M170 780 L440 330 L610 610 L690 480 L854 780 Z" fill="#ffffff"/>
+  <!-- Blue summit marker -->
+  <circle cx="440" cy="330" r="54" fill="#2563eb" stroke="#0a0a0a" stroke-width="20"/>
+</svg>

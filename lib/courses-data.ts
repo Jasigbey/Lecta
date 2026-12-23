@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { useQuery } from '@tanstack/react-query';
+import { log } from '../lib/logger';
 
 export interface Course {
   id: string;
@@ -13,16 +14,16 @@ export interface Course {
 }
 
 export const DYNAMIC_PALETTE = [
-  { color: '#2563eb', bgColor: '#eff6ff' }, // Royal Blue
-  { color: '#7c3aed', bgColor: '#f3e8ff' }, // Purple
-  { color: '#059669', bgColor: '#ecfdf5' }, // Emerald Green
-  { color: '#d97706', bgColor: '#fffbeb' }, // Amber
-  { color: '#0891b2', bgColor: '#ecfeff' }, // Cyan
-  { color: '#db2777', bgColor: '#fdf2f8' }, // Rose Pink
-  { color: '#4f46e5', bgColor: '#eef2ff' }, // Indigo
-  { color: '#0284c7', bgColor: '#f0f9ff' }, // Sky Blue
-  { color: '#ea580c', bgColor: '#fff7ed' }, // Orange
-  { color: '#16a34a', bgColor: '#f0fdf4' }, // Green
+  { color: '#0a0a0a', bgColor: '#f4f4f5' }, // Grey 1
+  { color: '#262626', bgColor: '#f4f4f5' }, // Grey 2
+  { color: '#404040', bgColor: '#f4f4f5' }, // Grey 3
+  { color: '#525252', bgColor: '#f4f4f5' }, // Grey 4
+  { color: '#737373', bgColor: '#f4f4f5' }, // Grey 5
+  { color: '#171717', bgColor: '#f4f4f5' }, // Grey 6
+  { color: '#303030', bgColor: '#f4f4f5' }, // Grey 7
+  { color: '#5c5c5c', bgColor: '#f4f4f5' }, // Grey 8
+  { color: '#3a3a3a', bgColor: '#f4f4f5' }, // Grey 9
+  { color: '#666666', bgColor: '#f4f4f5' }, // Grey 10
 ];
 
 /**
@@ -61,10 +62,11 @@ export async function fetchCoursesQuery(): Promise<Course[]> {
   const { data, error } = await supabase
     .from('courses')
     .select('*')
-    .order('code', { ascending: true });
+    .order('code', { ascending: true })
+    .limit(2000);
 
   if (error) {
-    console.error('Error fetching courses from database:', error);
+    log.error('Error fetching courses from database:', error);
     return [];
   }
 

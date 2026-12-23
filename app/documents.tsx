@@ -1,4 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
+import { useLogoRefresh } from '../components/common/LogoRefresh';
+import { SwipeToDelete } from '../components/common/SwipeToDelete';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   View,
@@ -8,7 +10,6 @@ import {
   TextInput,
   StyleSheet,
   StatusBar,
-  ActivityIndicator,
   RefreshControl,
   Alert,
   Platform,
@@ -50,7 +51,11 @@ import { DocumentsSkeleton } from '../components/common/Skeleton';
 import { IosSquircleIcon, SquircleIconName } from '../components/common/IosSquircleIcon';
 import { CircularDownloadProgress } from '../components/common/CircularDownloadProgress';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
+import { HeaderButton } from '../components/common/HeaderButton';
+import { toast } from '../lib/toast';
+import { styles } from '../styles/documents.styles';
 
+import { PressableScale } from '../components/common/PressableScale';
 interface Document {
   id: string;
   name: string;
@@ -185,6 +190,7 @@ export default function CourseDocumentsScreen() {
     queryFn: () => (hasJoinedClass ? fetchMaterialsData() : Promise.resolve({ groups: [], expanded: {} })),
     enabled: hasJoinedClass,
   });
+  const refresh = useLogoRefresh(refreshing);
 
   const refreshStorageStats = useCallback(() => {
     getOfflineStorageStats().then(setStorageStats);
@@ -218,7 +224,7 @@ export default function CourseDocumentsScreen() {
       onConfirm: async () => {
         const { error } = await supabase.from('course_materials').delete().eq('id', id);
         if (error) {
-          Alert.alert('Error', error.message);
+          toast.fromAlert('Error', error.message);
         } else {
           await deleteOfflineFile(id);
           const map = await getOfflineFilesMap();
@@ -319,13 +325,13 @@ export default function CourseDocumentsScreen() {
 
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
+        <HeaderButton accessibilityLabel="Go back"
           style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
           <ChevronLeft size={22} color={monoBg} />
-        </TouchableOpacity>
+        </HeaderButton>
         <View style={styles.headerCenter}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>Course Materials</Text>
           <Text style={[styles.headerSub, { color: colors.textSecondary }]}>
@@ -333,13 +339,13 @@ export default function CourseDocumentsScreen() {
           </Text>
         </View>
         {role === 'rep' && (
-          <TouchableOpacity
-            style={[styles.uploadBtn, { backgroundColor: '#2563eb' }]}
+          <TouchableOpacity accessibilityRole="button"
+            style={[styles.uploadBtn, { backgroundColor: colors.primary }]}
             onPress={() => router.push('/upload-material')}
             activeOpacity={0.85}
           >
-            <Plus size={15} color="#ffffff" />
-            <Text style={[styles.uploadBtnText, { color: '#ffffff' }]}>Upload</Text>
+            <Plus size={15} color={colors.onPrimary} />
+            <Text style={[styles.uploadBtnText, { color: colors.onPrimary }]}>Upload</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -359,10 +365,10 @@ export default function CourseDocumentsScreen() {
 
         {/* Filter Tabs: All vs Offline */}
         <View style={styles.tabFilterRow}>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[
               styles.tabFilterBtn,
-              { backgroundColor: activeTab === 'all' ? '#2563eb' : colors.inputBg },
+              { backgroundColor: activeTab === 'all' ? colors.primary : colors.inputBg },
             ]}
             onPress={() => setActiveTab('all')}
             activeOpacity={0.8}
@@ -372,7 +378,7 @@ export default function CourseDocumentsScreen() {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[
               styles.tabFilterBtn,
               { backgroundColor: activeTab === 'offline' ? monoBg : colors.inputBg },
@@ -394,7 +400,7 @@ export default function CourseDocumentsScreen() {
           style={[
             styles.vaultBanner,
             {
-              backgroundColor: isDarkMode ? '#141414' : '#f8fafc',
+              backgroundColor: isDarkMode ? '#141414' : '#f6f6f8',
               borderColor: colors.cardBorder,
             },
           ]}
@@ -414,13 +420,13 @@ export default function CourseDocumentsScreen() {
             </View>
           </View>
           {storageStats.fileCount > 0 && (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.clearVaultBtn, { backgroundColor: isDarkMode ? '#450a0a' : '#fef2f2' }]}
               onPress={(e) => handleClearAllStorage(getAnchorFromEvent(e))}
               activeOpacity={0.7}
             >
-              <Trash2 size={13} color="#ef4444" />
-              <Text style={[styles.clearVaultBtnText, { color: '#ef4444' }]}>Clear Vault</Text>
+              <Trash2 size={13} color={colors.danger} />
+              <Text style={[styles.clearVaultBtnText, { color: colors.danger }]}>Clear Vault</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -429,7 +435,10 @@ export default function CourseDocumentsScreen() {
       {loading ? (
         <DocumentsSkeleton count={2} />
       ) : (
+        <View style={{ flex: 1 }}>
         <FlatList
+          onScroll={refresh.onScroll}
+          scrollEventThrottle={16}
           data={filtered}
           keyExtractor={(item, index) => (item.code ? item.code : `course-${index}`)}
           showsVerticalScrollIndicator={false}
@@ -439,7 +448,7 @@ export default function CourseDocumentsScreen() {
           windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#2563eb" />
+            <RefreshControl {...refresh.refreshProps} refreshing={refreshing} onRefresh={onRefresh} />
           }
           ListFooterComponent={<View style={{ height: 40 }} />}
           ListEmptyComponent={
@@ -450,7 +459,7 @@ export default function CourseDocumentsScreen() {
                 <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
                   Your course vault is currently empty. Enter the access code from your Course Rep to access your study materials.
                 </Text>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={{
                     marginTop: 16,
                     backgroundColor: colors.primary,
@@ -462,8 +471,8 @@ export default function CourseDocumentsScreen() {
                   }}
                   onPress={() => setClassModalVisible(true)}
                 >
-                  <KeyRound size={16} color="#ffffff" style={{ marginRight: 8 }} />
-                  <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 13.5 }}>Enter Class Access Code</Text>
+                  <KeyRound size={16} color={colors.onPrimary} style={{ marginRight: 8 }} />
+                  <Text style={{ color: colors.onPrimary, fontWeight: '700', fontSize: 13.5 }}>Enter Class Access Code</Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -487,7 +496,7 @@ export default function CourseDocumentsScreen() {
             return (
               <View style={[styles.courseCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
                 {/* Course Header */}
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.courseHeader}
                   onPress={() => toggleCourse(group.code)}
                   activeOpacity={0.8}
@@ -521,8 +530,17 @@ export default function CourseDocumentsScreen() {
                       return (
                         <View key={doc.id}>
                           {i > 0 && <View style={[styles.docDivider, { backgroundColor: colors.cardBorder }]} />}
-                          <TouchableOpacity
-                            style={styles.docRow}
+                          <SwipeToDelete
+                            enabled={role === 'rep' || isDownloaded}
+                            label={role === 'rep' ? 'Delete' : 'Remove'}
+                            onDelete={(close) => {
+                              close();
+                              if (role === 'rep') handleDeleteMaterial(doc.id, group.code);
+                              else handleRemoveOffline(doc.id, doc.name);
+                            }}
+                          >
+                          <PressableScale accessibilityRole="button"
+                            style={[styles.docRow, { backgroundColor: colors.card }]}
                             onPress={() => {
                               router.push({
                                 pathname: '/document-reader',
@@ -561,9 +579,9 @@ export default function CourseDocumentsScreen() {
                                   {doc.name}
                                 </Text>
                                 {isDownloaded && (
-                                  <View style={[styles.offlineBadge, { backgroundColor: isDarkMode ? '#1c1c1e' : '#f1f5f9' }]}>
-                                    <CheckCircle2 size={10} color={monoBg} />
-                                    <Text style={[styles.offlineBadgeText, { color: monoBg }]}>Offline</Text>
+                                  <View style={[styles.offlineBadge, { backgroundColor: isDarkMode ? '#1c1c1e' : '#f4f4f7' }]}>
+                                    <CheckCircle2 size={10} color={colors.mintText} />
+                                    <Text style={[styles.offlineBadgeText, { color: colors.mintText }]}>Offline</Text>
                                   </View>
                                 )}
                               </View>
@@ -574,7 +592,7 @@ export default function CourseDocumentsScreen() {
 
                             <View style={styles.docActions}>
                               {/* Details Info Icon */}
-                              <TouchableOpacity
+                              <TouchableOpacity accessibilityRole="button"
                                 style={styles.actionBtn}
                                 onPress={() => {
                                   setSelectedDoc({
@@ -595,17 +613,12 @@ export default function CourseDocumentsScreen() {
                               </TouchableOpacity>
 
                               {/* Download / Saved Button */}
-                              <TouchableOpacity
+                              <TouchableOpacity accessibilityRole="button"
                                 style={styles.actionBtn}
-                                onPress={(e) => {
-                                  if (isDownloaded) {
-                                    handleRemoveOffline(doc.id, doc.name, getAnchorFromEvent(e));
-                                  } else {
-                                    handleDownloadOffline(doc, group.code, getAnchorFromEvent(e));
-                                  }
-                                }}
+                                accessibilityLabel={isDownloaded ? 'Saved offline. Swipe left to remove.' : 'Download for offline'}
+                                onPress={(e) => handleDownloadOffline(doc, group.code, getAnchorFromEvent(e))}
                                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                disabled={isDownloading}
+                                disabled={isDownloading || isDownloaded}
                               >
                                 {isDownloading ? (
                                   <CircularDownloadProgress
@@ -614,7 +627,7 @@ export default function CourseDocumentsScreen() {
                                     color={monoBg}
                                     textColor={monoBg}
                                     trackColor={isDarkMode ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.14)'}
-                                    backgroundColor={isDarkMode ? '#18181b' : '#f1f5f9'}
+                                    backgroundColor={isDarkMode ? '#1a1a1f' : '#f4f4f7'}
                                   />
                                 ) : (
                                   <IosSquircleIcon
@@ -626,22 +639,9 @@ export default function CourseDocumentsScreen() {
                                 )}
                               </TouchableOpacity>
 
-                              {role === 'rep' && (
-                                <TouchableOpacity
-                                  style={styles.actionBtn}
-                                  onPress={(e) => handleDeleteMaterial(doc.id, group.code, getAnchorFromEvent(e))}
-                                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                >
-                                  <IosSquircleIcon
-                                    name="delete"
-                                    color="#ef4444"
-                                    iconColor="#ffffff"
-                                    size={30}
-                                  />
-                                </TouchableOpacity>
-                              )}
                             </View>
-                          </TouchableOpacity>
+                          </PressableScale>
+                          </SwipeToDelete>
                         </View>
                       );
                     })}
@@ -651,6 +651,8 @@ export default function CourseDocumentsScreen() {
             );
           }}
         />
+          {refresh.indicator}
+        </View>
       )}
 
       {/* Document Details & Reader Modal */}
@@ -696,7 +698,7 @@ export default function CourseDocumentsScreen() {
                   key: 'confirm',
                   label: confirmPopup.confirmLabel,
                   destructive: true,
-                  icon: <Trash2 size={19} color="#ef4444" />,
+                  icon: <Trash2 size={19} color={colors.danger} />,
                   onPress: confirmPopup.onConfirm,
                 },
                 {
@@ -722,7 +724,7 @@ export default function CourseDocumentsScreen() {
                 {
                   key: 'done',
                   label: 'Done',
-                  icon: <CheckCircle2 size={19} color="#10b981" />,
+                  icon: <CheckCircle2 size={19} color={colors.success} />,
                   onPress: () => setCompletionModal(null),
                 },
               ]
@@ -742,189 +744,3 @@ export default function CourseDocumentsScreen() {
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    gap: 10,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerCenter: { flex: 1 },
-  headerTitle: { fontSize: 18, fontWeight: '800' },
-  headerSub: { fontSize: 12, fontWeight: '500', marginTop: 1 },
-  uploadBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#2563eb',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  uploadBtnText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
-
-  searchRow: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 6,
-    gap: 10,
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 8,
-  },
-  searchInput: { flex: 1, fontSize: 14, fontWeight: '500', padding: 0 },
-
-  tabFilterRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  tabFilterBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-  },
-  tabFilterBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  /* Offline Study Materials Banner */
-  vaultBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 4,
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  vaultBannerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  vaultIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  vaultTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  vaultSub: {
-    fontSize: 11,
-    fontWeight: '500',
-    marginTop: 1,
-  },
-  clearVaultBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#fee2e2',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  clearVaultBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#ef4444',
-  },
-
-  content: { padding: 16 },
-
-  courseCard: {
-    borderRadius: 20,
-    borderWidth: 1,
-    marginBottom: 14,
-    overflow: 'hidden',
-  },
-  courseHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 14,
-    gap: 12,
-  },
-  courseIconBg: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  courseCode: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8 },
-  courseTitle: { fontSize: 14, fontWeight: '700', marginTop: 1 },
-  courseInstructor: { fontSize: 12, fontWeight: '500', marginTop: 1 },
-
-  docsList: { borderTopWidth: 1 },
-  docDivider: { height: 1, marginLeft: 70 },
-  docRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 12,
-  },
-  docIconBg: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  docName: { fontSize: 13, fontWeight: '700', marginBottom: 2 },
-  docMeta: { fontSize: 11, fontWeight: '500' },
-  offlineBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#ecfdf5',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  offlineBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#059669',
-  },
-  docActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  actionBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  emptyState: { alignItems: 'center', paddingVertical: 80 },
-  emptyIcon: { fontSize: 44, marginBottom: 12 },
-  emptyText: { fontSize: 16, fontWeight: '700', marginBottom: 6 },
-  emptySub: { fontSize: 13, textAlign: 'center', paddingHorizontal: 40, lineHeight: 20 },
-});

@@ -1,493 +1,348 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
+  Animated,
   Dimensions,
+  Easing,
   FlatList,
   Image,
   StatusBar,
-  Platform,
-  Animated,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  AccessibilityInfo,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import {
-  ArrowRight,
-  ChevronLeft,
-  Calendar,
-  Megaphone,
-  Sparkles,
-  BookOpen,
-  ShieldCheck,
-  MessageSquare,
-  HardDrive,
-  Newspaper,
-  CheckCircle2,
-  Clock,
-} from 'lucide-react-native';
+import Svg, {
+  Defs,
+  LinearGradient,
+  RadialGradient,
+  Rect,
+  Stop,
+  Text as SvgText,
+} from 'react-native-svg';
+import { Sparkles } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { Logo3D } from '../components/common/Logo3D';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-interface FloatingBadge {
-  icon: any;
-  iconColor: string;
-  text: string;
-  position: 'top-right' | 'top-left' | 'bottom-left' | 'bottom-right';
-}
+// The orbit art is wider than the screen so the outer ring bleeds off the edges.
+const ART = Math.min(SCREEN_WIDTH * 1.22, 540);
+const ART_HEIGHT = Math.min(ART, SCREEN_HEIGHT * 0.56);
+const RING_RADII = [0.17, 0.3, 0.45].map((f) => f * ART);
 
-interface OnboardingSlide {
+interface Slide {
   id: string;
-  tag: string;
-  tagIcon: any;
-  tagColor: string;
-  titlePrefix: string;
-  titleHighlight: string;
-  titleSuffix?: string;
+  line1: string;
+  line2: string;
   subtitle: string;
-  image: any;
-  imageBg?: string;
-  resizeMode?: 'cover' | 'contain';
-  badges: FloatingBadge[];
 }
 
-const slides: OnboardingSlide[] = [
+const slides: Slide[] = [
   {
     id: '1',
-    tag: 'SMART ACADEMICS',
-    tagIcon: Calendar,
-    tagColor: '#0891b2',
-    titlePrefix: 'Never Miss a Class\nor ',
-    titleHighlight: 'Exam Deadline.',
-    subtitle: 'Interactive schedule tracking, real-time lecture venue changes, and countdowns synced right in your pocket.',
-    image: require('../assets/onboarding_digital_learning.jpg'),
-    imageBg: '#1aa9ba',
-    resizeMode: 'contain',
-    badges: [
-      {
-        icon: Clock,
-        iconColor: '#0891b2',
-        text: 'Live Schedule Sync',
-        position: 'top-right',
-      },
-      {
-        icon: CheckCircle2,
-        iconColor: '#10b981',
-        text: '15m Venue Alert',
-        position: 'bottom-left',
-      },
-    ],
+    line1: 'Never miss a class',
+    line2: 'or a deadline',
+    subtitle: 'Your timetable, venue changes and exam countdowns, synced in your pocket.',
   },
   {
     id: '2',
-    tag: 'CAMPUS COMMUNITY',
-    tagIcon: Megaphone,
-    tagColor: '#0284c7',
-    titlePrefix: 'Connect Directly With\n',
-    titleHighlight: 'Reps & Classmates.',
-    subtitle: 'Official course announcements, pinned notices, peer chat rooms, and material sharing without WhatsApp clutter.',
-    image: require('../assets/onboarding_collaborate.jpg'),
-    imageBg: '#ffffff',
-    resizeMode: 'contain',
-    badges: [
-      {
-        icon: ShieldCheck,
-        iconColor: '#0284c7',
-        text: 'Verified Rep Notices',
-        position: 'top-right',
-      },
-      {
-        icon: MessageSquare,
-        iconColor: '#10b981',
-        text: 'Direct Class Chat',
-        position: 'bottom-left',
-      },
-    ],
+    line1: 'Stay close to',
+    line2: 'your class',
+    subtitle: 'Official notices from your Course Rep, class chats and shared materials in one place.',
   },
   {
     id: '3',
-    tag: 'AI ACADEMIC COPILOT',
-    tagIcon: Sparkles,
-    tagColor: '#8b5cf6',
-    titlePrefix: 'Study Smarter With\n',
-    titleHighlight: 'Personal AI.',
-    subtitle: 'Instant concept explanations, automated practice quizzes, and lecture summaries tailored right to your syllabus.',
-    image: require('../assets/onboarding_brain_tech.jpg'),
-    imageBg: '#ffffff',
-    resizeMode: 'contain',
-    badges: [
-      {
-        icon: Sparkles,
-        iconColor: '#a855f7',
-        text: '24/7 AI Course Tutor',
-        position: 'top-left',
-      },
-      {
-        icon: CheckCircle2,
-        iconColor: '#10b981',
-        text: 'Instant Quiz Gen',
-        position: 'top-right',
-      },
-    ],
+    line1: 'Study smarter',
+    line2: 'with your AI tutor',
+    subtitle: 'Clear explanations, practice quizzes and lecture summaries shaped to your courses.',
   },
   {
     id: '4',
-    tag: 'OFFLINE VAULT & NEWS',
-    tagIcon: HardDrive,
-    tagColor: '#10b981',
-    titlePrefix: 'Learn Anywhere,\nEven ',
-    titleHighlight: 'Without Data.',
-    subtitle: 'Save PDFs and lecture slides directly into your offline vault, and swipe to browse breaking campus stories.',
-    image: require('../assets/onboarding_vault.jpg'),
-    imageBg: '#ffffff',
-    resizeMode: 'contain',
-    badges: [
-      {
-        icon: HardDrive,
-        iconColor: '#10b981',
-        text: '100% Offline Vault',
-        position: 'top-left',
-      },
-      {
-        icon: Newspaper,
-        iconColor: '#f59e0b',
-        text: 'Swipe for Campus News',
-        position: 'bottom-right',
-      },
-    ],
+    line1: 'Learn anywhere,',
+    line2: 'even offline',
+    subtitle: 'Save slides and PDFs to your offline vault, and swipe for the latest campus news.',
   },
+];
+
+type Tone = 'lavender' | 'peach' | 'mint' | 'sky';
+
+// 3D emoji (Microsoft Fluent Emoji 3D, MIT) placed on the rings.
+// angle: degrees, 0 = right, clockwise. slide: which caption it belongs to (-1 = always calm).
+// Faces sit in pastel bubbles; objects float freely with a slight tilt.
+const CHIPS: {
+  img: any;
+  kind: 'face' | 'object';
+  ring: number;
+  angle: number;
+  slide: number;
+  size: number;
+  tone?: Tone;
+  tilt?: number;
+}[] = [
+  { img: require('../assets/emoji/calendar.png'), kind: 'object', ring: 1, angle: -150, slide: 0, size: 62, tilt: -12 },
+  { img: require('../assets/emoji/student1.png'), kind: 'face', ring: 1, angle: -45, slide: -1, size: 56, tone: 'peach' },
+  { img: require('../assets/emoji/sparkles.png'), kind: 'object', ring: 1, angle: 35, slide: 2, size: 52, tilt: 8 },
+  { img: require('../assets/emoji/books.png'), kind: 'object', ring: 1, angle: 115, slide: 2, size: 58, tilt: -8 },
+  { img: require('../assets/emoji/student3.png'), kind: 'face', ring: 1, angle: 195, slide: -1, size: 52, tone: 'sky' },
+  { img: require('../assets/emoji/alarm.png'), kind: 'object', ring: 2, angle: -112, slide: 0, size: 56, tilt: 10 },
+  { img: require('../assets/emoji/student2.png'), kind: 'face', ring: 2, angle: -62, slide: -1, size: 58, tone: 'mint' },
+  { img: require('../assets/emoji/megaphone.png'), kind: 'object', ring: 2, angle: -10, slide: 1, size: 62, tilt: -14 },
+  { img: require('../assets/emoji/speech.png'), kind: 'object', ring: 2, angle: 40, slide: 1, size: 54, tilt: 6 },
+  { img: require('../assets/emoji/student4.png'), kind: 'face', ring: 2, angle: 92, slide: -1, size: 56, tone: 'lavender' },
+  { img: require('../assets/emoji/globe.png'), kind: 'object', ring: 2, angle: 145, slide: 3, size: 62, tilt: -6 },
+  { img: require('../assets/emoji/folder.png'), kind: 'object', ring: 2, angle: 200, slide: 3, size: 56, tilt: 12 },
 ];
 
 export default function OnboardingScreen() {
   const { colors, isDarkMode } = useTheme();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated } = useAuth();
+  const insets = useSafeAreaInsets();
   const [currentIndex, setCurrentIndex] = useState(0);
-  const flatListRef = useRef<FlatList>(null);
+  const listRef = useRef<FlatList<Slide>>(null);
+  const spin = useRef(new Animated.Value(0)).current;
 
-  // Handle completion: route to dashboard if logged in, or login screen if guest
+  // Slow, continuous orbit (paused when the system asks for reduced motion).
+  useEffect(() => {
+    let loop: Animated.CompositeAnimation | null = null;
+    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
+      if (reduce) return;
+      loop = Animated.loop(
+        Animated.timing(spin, { toValue: 1, duration: 120000, easing: Easing.linear, useNativeDriver: true })
+      );
+      loop.start();
+    });
+    return () => loop?.stop();
+  }, [spin]);
+
+  const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  const counterRotate = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-360deg'] });
+
+  const tones: Record<Tone, { bg: string; fg: string }> = {
+    lavender: { bg: colors.lavender, fg: colors.lavenderText },
+    peach: { bg: colors.peach, fg: colors.peachText },
+    mint: { bg: colors.mint, fg: colors.mintText },
+    sky: { bg: isDarkMode ? '#1c2a3d' : '#dce9fb', fg: isDarkMode ? '#a9c8f0' : '#3b6fb6' },
+  };
+
+  const ringColor = isDarkMode ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.95)';
+  const gradTop = isDarkMode ? '#151a2c' : '#e4ecfb';
+  const gradBottom = isDarkMode ? '#23181b' : '#fcece4';
+  const headlineFrom = isDarkMode ? '#a9c8f0' : '#4f7fd6';
+  const headlineMid = isDarkMode ? '#c4c4f5' : '#8a63d2';
+  const headlineTo = isDarkMode ? '#f0bfa6' : '#e0795a';
+
   const handleComplete = () => {
-    if (isAuthenticated) {
-      router.replace('/(tabs)/dashboard');
-    } else {
-      router.replace('/login');
-    }
+    router.replace(isAuthenticated ? '/(tabs)/dashboard' : '/login');
   };
 
-  const goNext = () => {
-    if (currentIndex < slides.length - 1) {
-      flatListRef.current?.scrollToIndex({ index: currentIndex + 1, animated: true });
-      setCurrentIndex(currentIndex + 1);
-    } else {
-      handleComplete();
-    }
-  };
-
-  const goPrev = () => {
-    if (currentIndex > 0) {
-      flatListRef.current?.scrollToIndex({ index: currentIndex - 1, animated: true });
-      setCurrentIndex(currentIndex - 1);
-    }
-  };
-
-  const goToSlide = (index: number) => {
-    flatListRef.current?.scrollToIndex({ index, animated: true });
+  const goTo = (index: number) => {
+    listRef.current?.scrollToIndex({ index, animated: true });
     setCurrentIndex(index);
   };
 
-  const isLastSlide = currentIndex === slides.length - 1;
-  const currentSlide = slides[currentIndex];
+  const isLast = currentIndex === slides.length - 1;
 
   return (
-    <View style={[styles.root, { backgroundColor: isDarkMode ? '#000000' : '#ffffff' }]}>
-      <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle={colors.statusBar} />
 
-      {/* Ambient background glow orbs */}
-      <View
-        style={[
-          styles.glowOrbTop,
-          {
-            backgroundColor: currentSlide.tagColor,
-            opacity: isDarkMode ? 0.16 : 0.08,
-          },
-        ]}
-      />
-      <View
-        style={[
-          styles.glowOrbBottom,
-          {
-            backgroundColor: currentSlide.tagColor,
-            opacity: isDarkMode ? 0.12 : 0.06,
-          },
-        ]}
-      />
+      {/* Soft pastel wash */}
+      <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" preserveAspectRatio="none">
+        <Defs>
+          <LinearGradient id="wash" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0%" stopColor={gradTop} />
+            <Stop offset="55%" stopColor={colors.background} />
+            <Stop offset="100%" stopColor={gradBottom} />
+          </LinearGradient>
+          <RadialGradient id="core" cx="50%" cy="34%" r="45%">
+            <Stop offset="0%" stopColor={colors.peach} stopOpacity={isDarkMode ? 0.35 : 0.7} />
+            <Stop offset="100%" stopColor={colors.peach} stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#wash)" />
+        <Rect width="100%" height="100%" fill="url(#core)" />
+      </Svg>
 
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
-        {/* Top Header */}
-        <View style={styles.header}>
-          <View style={styles.brandRow}>
-            <View
-              style={[
-                styles.logoWrap,
-                {
-                  backgroundColor: isDarkMode ? '#171717' : '#eff6ff',
-                  borderColor: isDarkMode ? '#262626' : '#dbeafe',
-                },
-              ]}
-            >
-              <Image
-                source={require('../assets/App_Logo.png')}
-                style={styles.logoImage}
-                resizeMode="cover"
-              />
-            </View>
-            <View>
-              <Text style={[styles.brandText, { color: colors.text }]}>LECTA</Text>
-              <Text style={[styles.brandSub, { color: colors.textMuted }]}>STUDENT PORTAL</Text>
-            </View>
-          </View>
-
+      <SafeAreaView style={{ flex: 1 }} edges={['bottom']}>
+        {/* Skip */}
+        {!isAuthenticated && !isLast && (
           <TouchableOpacity
-            style={[
-              styles.skipBtn,
-              {
-                backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.04)',
-                borderColor: colors.cardBorder,
-              },
-            ]}
+            accessibilityRole="button"
+            style={[styles.skip, { top: insets.top + 8 }]}
             onPress={handleComplete}
-            activeOpacity={0.7}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <Text style={[styles.skipText, { color: colors.textSecondary }]}>
-              {isAuthenticated ? 'Dashboard →' : 'Skip'}
-            </Text>
+            <Text style={[styles.skipText, { color: colors.textSecondary }]}>Skip</Text>
           </TouchableOpacity>
-        </View>
+        )}
 
-        {/* Carousel Slides */}
-        <FlatList
-          ref={flatListRef}
-          data={slides}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          bounces={false}
-          keyExtractor={(item) => item.id}
-          onMomentumScrollEnd={(e) => {
-            const index = Math.round(e.nativeEvent.contentOffset.x / SCREEN_WIDTH);
-            if (index >= 0 && index < slides.length) {
-              setCurrentIndex(index);
-            }
-          }}
-          renderItem={({ item }) => {
-            const TagIcon = item.tagIcon;
+        {/* Orbit art */}
+        <View style={[styles.artWrap, { height: ART_HEIGHT + insets.top, paddingTop: insets.top }]} pointerEvents="none">
+          <View style={{ width: ART, height: ART, marginTop: (ART_HEIGHT - ART) / 2 }}>
+            {/* Rings */}
+            {RING_RADII.map((r) => (
+              <View
+                key={r}
+                style={[
+                  styles.ring,
+                  {
+                    width: r * 2,
+                    height: r * 2,
+                    borderRadius: r,
+                    left: ART / 2 - r,
+                    top: ART / 2 - r,
+                    borderColor: ringColor,
+                  },
+                ]}
+              />
+            ))}
 
-            return (
-              <View style={styles.slide}>
-                {/* Visual Showcase Card */}
-                <View
-                  style={[
-                    styles.imageFrame,
-                    {
-                      backgroundColor: item.imageBg || (isDarkMode ? '#0d0d0d' : '#f8fafc'),
-                      borderColor: item.imageBg
-                        ? (isDarkMode ? `${item.tagColor}55` : `${item.tagColor}30`)
-                        : (isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'),
-                      shadowColor: item.tagColor || '#000000',
-                      shadowOpacity: item.imageBg ? (isDarkMode ? 0.35 : 0.2) : 0.16,
-                    },
-                  ]}
-                >
-                  <Image
-                    source={item.image}
-                    style={styles.heroImage}
-                    resizeMode={item.resizeMode || 'cover'}
-                  />
+            {/* Centre mark: the app logo */}
+            <View style={{ position: 'absolute', left: ART / 2 - 40, top: ART / 2 - 40 }}>
+              <Logo3D size={80} />
+            </View>
 
-                  {/* Subtle bottom gradient tint */}
-                  {!item.imageBg && (
-                    <View
-                      style={[
-                        styles.imageVignette,
-                        {
-                          backgroundColor: isDarkMode
-                            ? 'rgba(0,0,0,0.35)'
-                            : 'rgba(255,255,255,0.1)',
-                        },
-                      ]}
-                    />
-                  )}
-
-                  {/* Contextual Floating Micro-UI Badges */}
-                  {item.badges.map((badge: FloatingBadge, bIdx: number) => {
-                    const BadgeIcon = badge.icon;
-                    const posStyle =
-                      badge.position === 'top-right'
-                        ? styles.badgeTopRight
-                        : badge.position === 'top-left'
-                        ? styles.badgeTopLeft
-                        : badge.position === 'bottom-left'
-                        ? styles.badgeBottomLeft
-                        : styles.badgeBottomRight;
-
-                    return (
-                      <View
-                        key={`badge-${bIdx}`}
-                        style={[
-                          styles.floatingBadge,
-                          posStyle,
-                          {
-                            backgroundColor: isDarkMode
-                              ? 'rgba(18, 18, 18, 0.92)'
-                              : 'rgba(255, 255, 255, 0.95)',
-                            borderColor: isDarkMode
-                              ? 'rgba(255, 255, 255, 0.14)'
-                              : 'rgba(0, 0, 0, 0.08)',
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.badgeIconWrap,
-                            { backgroundColor: badge.iconColor + '18' },
-                          ]}
-                        >
-                          <BadgeIcon size={12} color={badge.iconColor} strokeWidth={2.4} />
-                        </View>
-                        <Text
-                          style={[
-                            styles.badgeLabel,
-                            { color: isDarkMode ? '#f1f5f9' : '#1e293b' },
-                          ]}
-                        >
-                          {badge.text}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-
-                {/* Content Block */}
-                <View style={styles.textBlock}>
-                  {/* Category Pill */}
-                  <View
+            {/* Orbiting chips */}
+            <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ rotate }] }]}>
+              {CHIPS.map((chip, i) => {
+                const r = RING_RADII[chip.ring];
+                const a = (chip.angle * Math.PI) / 180;
+                const cx = ART / 2 + r * Math.cos(a);
+                const cy = ART / 2 + r * Math.sin(a);
+                const active = chip.slide === currentIndex;
+                const size = chip.size * (active ? 1.16 : 1);
+                const isFace = chip.kind === 'face';
+                return (
+                  <Animated.View
+                    key={i}
                     style={[
-                      styles.categoryPill,
+                      isFace ? styles.chip : styles.sticker,
                       {
-                        backgroundColor: item.tagColor + '15',
-                        borderColor: item.tagColor + '30',
+                        width: size,
+                        height: size,
+                        left: cx - size / 2,
+                        top: cy - size / 2,
+                        opacity: active || chip.slide === -1 ? 1 : 0.82,
+                        transform: [{ rotate: counterRotate }, { rotate: `${chip.tilt ?? 0}deg` }],
+                      },
+                      isFace && {
+                        borderRadius: size / 2,
+                        backgroundColor: tones[chip.tone ?? 'lavender'].bg,
+                        borderColor: isDarkMode ? 'rgba(255,255,255,0.12)' : '#ffffff',
                       },
                     ]}
                   >
-                    <TagIcon size={12} color={item.tagColor} strokeWidth={2.4} />
-                    <Text style={[styles.categoryPillText, { color: item.tagColor }]}>
-                      {item.tag}
-                    </Text>
-                  </View>
+                    <Image
+                      source={chip.img}
+                      style={isFace ? styles.faceImg : styles.objectImg}
+                      resizeMode="contain"
+                    />
+                  </Animated.View>
+                );
+              })}
+            </Animated.View>
+          </View>
+        </View>
 
-                  {/* Headline */}
-                  <Text style={[styles.title, { color: colors.text }]}>
-                    {item.titlePrefix}
-                    <Text style={{ color: colors.primary }}>
-                      {item.titleHighlight}
-                    </Text>
-                    {item.titleSuffix || ''}
-                  </Text>
+        {/* Wordmark */}
+        <View style={styles.wordmarkRow}>
+          <Text style={[styles.wordmark, { color: colors.textMuted }]}>echo</Text>
+          <Sparkles size={13} color={colors.textMuted} style={{ marginTop: -10 }} />
+        </View>
 
-                  {/* Subtitle */}
-                  <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                    {item.subtitle}
-                  </Text>
-                </View>
-              </View>
-            );
+        {/* Swipeable captions */}
+        <FlatList
+          ref={listRef}
+          data={slides}
+          horizontal
+          pagingEnabled
+          bounces={false}
+          showsHorizontalScrollIndicator={false}
+          keyExtractor={(item) => item.id}
+          style={styles.captions}
+          onMomentumScrollEnd={(e) => {
+            const index = Math.round(e.nativeEvent.contentOffset.x / SCREEN_WIDTH);
+            if (index >= 0 && index < slides.length) setCurrentIndex(index);
           }}
+          renderItem={({ item }) => (
+            <View style={styles.caption}>
+              <Text style={[styles.line1, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                {item.line1}
+              </Text>
+              <Svg width="100%" height={46}>
+                <Defs>
+                  <LinearGradient id={`hl-${item.id}`} x1="0" y1="0" x2="1" y2="0">
+                    <Stop offset="0%" stopColor={headlineFrom} />
+                    <Stop offset="50%" stopColor={headlineMid} />
+                    <Stop offset="100%" stopColor={headlineTo} />
+                  </LinearGradient>
+                </Defs>
+                <SvgText
+                  x="50%"
+                  y={36}
+                  textAnchor="middle"
+                  fontSize={SCREEN_WIDTH < 380 ? 30 : 34}
+                  fontWeight="600"
+                  fill={`url(#hl-${item.id})`}
+                >
+                  {item.line2}
+                </SvgText>
+              </Svg>
+              <Text style={[styles.subtitle, { color: colors.textMuted }]}>{item.subtitle}</Text>
+            </View>
+          )}
         />
 
-        {/* Footer Navigation Bar */}
+        {/* Footer */}
         <View style={styles.footer}>
-          {/* Animated Dots Indicator */}
-          <View style={styles.dotsRow}>
-            {slides.map((_, i) => {
-              const isActive = i === currentIndex;
-              return (
-                <TouchableOpacity
-                  key={`dot-${i}`}
-                  onPress={() => goToSlide(i)}
-                  hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-                  activeOpacity={0.7}
-                >
-                  <View
-                    style={[
-                      styles.dot,
-                      isActive
-                        ? [
-                            styles.dotActive,
-                            { backgroundColor: colors.primary, shadowColor: colors.primary },
-                          ]
-                        : [
-                            styles.dotInactive,
-                            {
-                              backgroundColor: isDarkMode
-                                ? '#27272a'
-                                : '#cbd5e1',
-                            },
-                          ],
-                    ]}
-                  />
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Action Buttons Row */}
-          <View style={styles.actionRow}>
-            {currentIndex > 0 && (
+          <View style={styles.dots}>
+            {slides.map((_, i) => (
               <TouchableOpacity
-                style={[
-                  styles.backBtn,
-                  {
-                    backgroundColor: isDarkMode ? '#141414' : '#f1f5f9',
-                    borderColor: colors.cardBorder,
-                  },
-                ]}
-                onPress={goPrev}
-                activeOpacity={0.8}
+                key={i}
+                accessibilityRole="button"
+                accessibilityLabel={`Go to slide ${i + 1}`}
+                onPress={() => goTo(i)}
+                hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
               >
-                <ChevronLeft size={22} color={colors.text} />
+                <View
+                  style={[
+                    styles.dot,
+                    {
+                      width: i === currentIndex ? 22 : 7,
+                      backgroundColor: i === currentIndex ? colors.text : isDarkMode ? '#3f3f46' : '#d4d4dc',
+                    },
+                  ]}
+                />
               </TouchableOpacity>
-            )}
-
-            <TouchableOpacity
-              style={[
-                styles.primaryBtn,
-                {
-                  backgroundColor: colors.primary,
-                  shadowColor: colors.primary,
-                  flex: currentIndex > 0 ? 1 : 1,
-                },
-              ]}
-              onPress={goNext}
-              activeOpacity={0.86}
-            >
-              <Text style={styles.primaryBtnText}>
-                {isLastSlide ? 'Get Started' : 'Continue'}
-              </Text>
-              <ArrowRight size={18} color="#ffffff" strokeWidth={2.5} />
-            </TouchableOpacity>
+            ))}
           </View>
 
-          {/* Direct Sign-In Link */}
-          <View style={styles.signInRow}>
-            <Text style={[styles.signInHint, { color: colors.textMuted }]}>
-              Already have an account?{' '}
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+            activeOpacity={0.86}
+            onPress={() =>
+              isLast
+                ? isAuthenticated
+                  ? handleComplete()
+                  : router.replace('/signup')
+                : goTo(currentIndex + 1)
+            }
+          >
+            <Text style={[styles.primaryBtnText, { color: colors.onPrimary }]}>
+              {isLast ? 'Get started' : 'Continue'}
             </Text>
-            <TouchableOpacity onPress={handleComplete} activeOpacity={0.7}>
-              <Text style={[styles.signInLink, { color: colors.primary }]}>Sign In</Text>
-            </TouchableOpacity>
-          </View>
+          </TouchableOpacity>
+
+          <TouchableOpacity accessibilityRole="button" onPress={handleComplete} style={styles.signIn}>
+            <Text style={[styles.signInText, { color: colors.textSecondary }]}>
+              I already have an account
+            </Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     </View>
@@ -499,258 +354,128 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: 'hidden',
   },
-
-  /* Glow orbs */
-  glowOrbTop: {
+  skip: {
     position: 'absolute',
-    top: -80,
-    right: -80,
-    width: 240,
-    height: 240,
-    borderRadius: 120,
-  },
-  glowOrbBottom: {
-    position: 'absolute',
-    bottom: -100,
-    left: -80,
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-  },
-
-  /* Header */
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 22,
-    paddingTop: 8,
-    paddingBottom: 12,
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  logoWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    borderWidth: 1,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoImage: {
-    width: 36,
-    height: 36,
-  },
-  brandText: {
-    fontSize: 16,
-    fontWeight: '900',
-    letterSpacing: 1.2,
-  },
-  brandSub: {
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-    marginTop: -1,
-  },
-  skipBtn: {
-    paddingHorizontal: 15,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
+    right: 22,
+    zIndex: 10,
   },
   skipText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '500',
   },
-
-  /* Slide */
-  slide: {
+  artWrap: {
     width: SCREEN_WIDTH,
-    paddingHorizontal: 22,
     alignItems: 'center',
+    overflow: 'visible',
   },
-
-  /* Image Frame */
-  imageFrame: {
-    width: SCREEN_WIDTH - 44,
-    height: Math.min(SCREEN_HEIGHT * 0.4, 320),
-    borderRadius: 28,
+  ring: {
+    position: 'absolute',
     borderWidth: 1.5,
-    overflow: 'hidden',
-    position: 'relative',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.18,
-    shadowRadius: 20,
-    elevation: 8,
-    marginTop: 6,
-    marginBottom: 24,
   },
-  heroImage: {
+  core: {
+    position: 'absolute',
+    width: 76,
+    height: 76,
+    borderRadius: 17,
+    overflow: 'hidden',
+    backgroundColor: '#0a0a0a',
+    shadowColor: '#1e1e3c',
+    shadowOpacity: 0.2,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 8,
+  },
+  coreLogo: {
     width: '100%',
     height: '100%',
   },
-  imageVignette: {
-    ...StyleSheet.absoluteFill,
-  },
-
-  /* Floating Badges */
-  floatingBadge: {
+  sticker: {
     position: 'absolute',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.18,
+    shadowColor: '#1e1e3c',
+    shadowOpacity: 0.12,
     shadowRadius: 8,
-    elevation: 5,
+    shadowOffset: { width: 0, height: 6 },
   },
-  badgeTopRight: {
-    top: 14,
-    right: 14,
-  },
-  badgeTopLeft: {
-    top: 14,
-    left: 14,
-  },
-  badgeBottomLeft: {
-    bottom: 14,
-    left: 14,
-  },
-  badgeBottomRight: {
-    bottom: 14,
-    right: 14,
-  },
-  badgeIconWrap: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+  objectImg: { width: '100%', height: '100%' },
+  faceImg: { width: '86%', height: '86%', marginTop: '14%' },
+  chip: {
+    position: 'absolute',
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 2.5,
+    shadowColor: '#1e1e3c',
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
   },
-  badgeLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-
-  /* Text Block */
-  textBlock: {
-    width: '100%',
-    paddingHorizontal: 4,
-    alignItems: 'flex-start',
-  },
-  categoryPill: {
+  wordmarkRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    marginBottom: 12,
+    justifyContent: 'center',
+    marginTop: 4,
+    gap: 1,
   },
-  categoryPillText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+  wordmark: {
+    fontSize: 24,
+    fontWeight: '600',
+    letterSpacing: -0.6,
   },
-  title: {
-    fontSize: SCREEN_WIDTH < 380 ? 26 : 30,
-    fontWeight: '800',
-    lineHeight: SCREEN_WIDTH < 380 ? 34 : 38,
-    letterSpacing: -0.4,
-    marginBottom: 10,
+  captions: {
+    flexGrow: 0,
+    marginTop: 8,
+  },
+  caption: {
+    width: SCREEN_WIDTH,
+    paddingHorizontal: 28,
+    alignItems: 'center',
+  },
+  line1: {
+    fontSize: SCREEN_WIDTH < 380 ? 30 : 34,
+    fontWeight: '600',
+    letterSpacing: -0.8,
+    textAlign: 'center',
   },
   subtitle: {
-    fontSize: 14,
+    fontSize: 15.5,
     lineHeight: 22,
-    fontWeight: '400',
+    textAlign: 'center',
+    marginTop: 8,
+    paddingHorizontal: 6,
   },
-
-  /* Footer */
   footer: {
-    paddingHorizontal: 22,
-    paddingBottom: Platform.OS === 'ios' ? 12 : 20,
-    paddingTop: 8,
+    marginTop: 'auto',
+    paddingHorizontal: 24,
+    paddingBottom: 10,
   },
-  dotsRow: {
+  dots: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    alignItems: 'center',
+    gap: 7,
     marginBottom: 20,
   },
   dot: {
     height: 7,
     borderRadius: 999,
   },
-  dotActive: {
-    width: 28,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  dotInactive: {
-    width: 7,
-  },
-
-  /* Actions */
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 14,
-  },
-  backBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   primaryBtn: {
-    flexDirection: 'row',
+    height: 56,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 9,
-    height: 52,
-    borderRadius: 999,
-    paddingHorizontal: 24,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 14,
-    elevation: 6,
   },
   primaryBtnText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    fontSize: 17,
+    fontWeight: '600',
   },
-
-  /* Sign in link */
-  signInRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingTop: 2,
+  signIn: {
+    alignSelf: 'center',
+    paddingVertical: 14,
   },
-  signInHint: {
-    fontSize: 13,
+  signInText: {
+    fontSize: 15,
     fontWeight: '500',
-  },
-  signInLink: {
-    fontSize: 13,
-    fontWeight: '700',
   },
 });

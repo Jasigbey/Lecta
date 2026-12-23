@@ -23,7 +23,7 @@ export function CircularDownloadProgress({
   progress,
   size = 30,
   strokeWidth,
-  color = '#2563eb',
+  color = '#171717',
   trackColor = 'rgba(148, 163, 184, 0.28)',
   backgroundColor = 'transparent',
   textColor,
@@ -133,7 +133,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   percentText: {
-    fontWeight: '800',
+    fontWeight: '600',
     letterSpacing: -0.3,
     fontVariant: ['tabular-nums'],
   },

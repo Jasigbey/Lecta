@@ -1,8 +1,8 @@
 import React from 'react';
+import { PopModal, PopCard } from '../common/PopModal';
 import {
   View,
   Text,
-  Modal,
   TouchableOpacity,
   StyleSheet,
   Platform,
@@ -110,21 +110,19 @@ export function DocumentDetailsModal({
   };
 
   return (
-    <Modal
+    <PopModal
       visible={visible}
-      transparent
-      animationType="slide"
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
+        <TouchableOpacity accessibilityRole="button" style={styles.backdrop} activeOpacity={1} onPress={onClose} />
         
-        <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <PopCard style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           {/* Header handle */}
           <View style={[styles.dragHandle, { backgroundColor: colors.cardBorder }]} />
 
           {/* Close button */}
-          <TouchableOpacity style={[styles.closeBtn, { backgroundColor: colors.inputBg }]} onPress={onClose}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" style={[styles.closeBtn, { backgroundColor: colors.inputBg }]} onPress={onClose}>
             <X size={18} color={monoBg} />
           </TouchableOpacity>
 
@@ -156,7 +154,7 @@ export function DocumentDetailsModal({
             style={[
               styles.statusBanner,
               {
-                backgroundColor: isDarkMode ? '#141414' : '#f8fafc',
+                backgroundColor: isDarkMode ? '#141414' : '#f6f6f8',
                 borderColor: colors.cardBorder,
               },
             ]}
@@ -183,7 +181,7 @@ export function DocumentDetailsModal({
             <View style={styles.infoCol}>
               <View style={styles.infoRow}>
                 <HardDrive size={13} color={monoBg} />
-                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>FILE SIZE</Text>
+                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>File size</Text>
               </View>
               <Text style={[styles.infoVal, { color: colors.text }]}>{document.size}</Text>
             </View>
@@ -193,7 +191,7 @@ export function DocumentDetailsModal({
             <View style={styles.infoCol}>
               <View style={styles.infoRow}>
                 <Calendar size={13} color={monoBg} />
-                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>UPLOADED</Text>
+                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Uploaded</Text>
               </View>
               <Text style={[styles.infoVal, { color: colors.text }]}>{document.date}</Text>
             </View>
@@ -203,7 +201,7 @@ export function DocumentDetailsModal({
             <View style={styles.infoCol}>
               <View style={styles.infoRow}>
                 <User size={13} color={monoBg} />
-                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>AUTHOR</Text>
+                <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Author</Text>
               </View>
               <Text style={[styles.infoVal, { color: colors.text }]} numberOfLines={1}>
                 {document.author}
@@ -214,7 +212,7 @@ export function DocumentDetailsModal({
           {/* Action Buttons */}
           <View style={styles.actionGroup}>
             {/* Primary Open/Preview Button */}
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.primaryBtn, { backgroundColor: monoBg, shadowColor: '#000000' }]}
               onPress={handlePreview}
               activeOpacity={0.85}
@@ -225,7 +223,7 @@ export function DocumentDetailsModal({
 
             <View style={styles.secondaryRow}>
               {/* Toggle Offline */}
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[
                   styles.secondaryBtn,
                   {
@@ -253,8 +251,8 @@ export function DocumentDetailsModal({
                   </>
                 ) : isOffline ? (
                   <>
-                    <Trash2 size={16} color="#ef4444" />
-                    <Text style={[styles.secondaryBtnText, { color: '#ef4444' }]}>
+                    <Trash2 size={16} color={colors.danger} />
+                    <Text style={[styles.secondaryBtnText, { color: colors.danger }]}>
                       Remove Offline
                     </Text>
                   </>
@@ -269,7 +267,7 @@ export function DocumentDetailsModal({
               </TouchableOpacity>
 
               {/* Share File */}
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.secondaryBtn, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
                 onPress={handleShare}
                 activeOpacity={0.8}
@@ -281,19 +279,19 @@ export function DocumentDetailsModal({
 
             {/* Rep Delete Material Option */}
             {isRep && onDeleteMaterial && (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.deleteLink}
                 onPress={onDeleteMaterial}
                 activeOpacity={0.7}
               >
-                <Trash2 size={14} color="#ef4444" />
-                <Text style={[styles.deleteLinkText, { color: '#ef4444' }]}>Delete from Class Materials</Text>
+                <Trash2 size={14} color={colors.danger} />
+                <Text style={[styles.deleteLinkText, { color: colors.danger }]}>Delete from Class Materials</Text>
               </TouchableOpacity>
             )}
           </View>
-        </View>
+        </PopCard>
       </View>
-    </Modal>
+    </PopModal>
   );
 }
 
@@ -335,7 +333,7 @@ const styles = StyleSheet.create({
     right: 18,
     width: 32,
     height: 32,
-    borderRadius: 16,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -361,12 +359,12 @@ const styles = StyleSheet.create({
   },
   courseBadgeText: {
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '600',
     letterSpacing: 0.5,
   },
   docTitle: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '600',
     lineHeight: 22,
   },
   docSubtitle: {
@@ -410,8 +408,8 @@ const styles = StyleSheet.create({
   },
   infoLabel: {
     fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
   infoVal: {
     fontSize: 13,
@@ -429,10 +427,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     paddingVertical: 15,
     borderRadius: 999,
-    shadowColor: '#2563eb',
+    shadowColor: '#171717',
     shadowOpacity: 0.35,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
@@ -440,7 +438,7 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '600',
     color: '#ffffff',
   },
   secondaryRow: {
@@ -472,6 +470,6 @@ const styles = StyleSheet.create({
   deleteLinkText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#ef4444',
+    color: '#e0605a',
   },
 });

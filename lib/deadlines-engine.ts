@@ -1,5 +1,12 @@
 import { safeStorage } from './storage';
-import { scheduleLocalNotification, cancelScheduledNotification, areNotificationsEnabled } from './notifications';
+import {
+  scheduleLocalNotification,
+  cancelScheduledNotification,
+  areNotificationsEnabled,
+  getScheduledNotifications,
+} from './notifications';
+import { safeJsonParse } from '../lib/safe-json';
+import { log } from '../lib/logger';
 
 export interface CalendarEvent {
   id: string;
@@ -58,7 +65,7 @@ export function enrichDeadline(event: CalendarEvent, isCompleted: boolean): Enri
       hoursLeft: totalHours,
       formattedDate,
       formattedTime,
-      badgeColor: '#10b981',
+      badgeColor: '#3f9f86',
       badgeBg: '#ecfdf5',
       isUrgent: false,
     };
@@ -83,7 +90,7 @@ export function enrichDeadline(event: CalendarEvent, isCompleted: boolean): Enri
       hoursLeft: totalHours,
       formattedDate,
       formattedTime,
-      badgeColor: '#ef4444',
+      badgeColor: '#e0605a',
       badgeBg: '#fef2f2',
       isUrgent: true,
     };
@@ -111,7 +118,7 @@ export function enrichDeadline(event: CalendarEvent, isCompleted: boolean): Enri
       hoursLeft: totalHours,
       formattedDate,
       formattedTime,
-      badgeColor: '#ef4444',
+      badgeColor: '#e0605a',
       badgeBg: '#fef2f2',
       isUrgent: true,
     };
@@ -134,8 +141,8 @@ export function enrichDeadline(event: CalendarEvent, isCompleted: boolean): Enri
       hoursLeft: totalHours,
       formattedDate,
       formattedTime,
-      badgeColor: '#f59e0b',
-      badgeBg: '#fffbeb',
+      badgeColor: '#c8703c',
+      badgeBg: '#fff7ed',
       isUrgent: true,
     };
   }
@@ -154,8 +161,8 @@ export function enrichDeadline(event: CalendarEvent, isCompleted: boolean): Enri
     hoursLeft: totalHours,
     formattedDate,
     formattedTime,
-    badgeColor: '#2563eb',
-    badgeBg: '#eff6ff',
+    badgeColor: '#171717',
+    badgeBg: '#f4f4f5',
     isUrgent: false,
   };
 }
@@ -191,7 +198,7 @@ export async function cancelDeadlineRemindersForEvent(eventId: string): Promise<
   try {
     const rawMap = await safeStorage.getItem(STORAGE_REMINDER_KEY);
     if (!rawMap) return;
-    const reminderMap: Record<string, string[]> = JSON.parse(rawMap);
+    const reminderMap: Record<string, string[]> = safeJsonParse(rawMap, {});
     const notifIds = reminderMap[eventId];
     if (notifIds && notifIds.length > 0) {
       for (const notifId of notifIds) {
@@ -201,12 +208,14 @@ export async function cancelDeadlineRemindersForEvent(eventId: string): Promise<
       await safeStorage.setItem(STORAGE_REMINDER_KEY, JSON.stringify(reminderMap));
     }
   } catch (err) {
-    console.error('Error canceling deadline reminder for event:', err);
+    log.error('Error canceling deadline reminder for event:', err);
   }
 }
 
 /**
  * Schedules a 24-hour and 2-hour advance push notification for an event.
+ * Each reminder uses a stable identifier per event and lead time, so calling this
+ * again for the same event replaces its reminders rather than stacking new ones.
  */
 export async function scheduleDeadlineReminder(event: CalendarEvent): Promise<string[]> {
   const isEnabled = await areNotificationsEnabled();
@@ -229,7 +238,8 @@ export async function scheduleDeadlineReminder(event: CalendarEvent): Promise<st
       `Your ${event.event_type} for ${event.courses?.code || 'Course'} is due in 24 hours. Submit on time!`,
       remindIn,
       { targetRoute: '/calendar', eventId: event.id },
-      'lecta-deadlines'
+      'lecta-deadlines',
+      `deadline-reminder:${event.id}:24h`
     );
     if (notifId) scheduledIds.push(notifId);
   }
@@ -243,7 +253,8 @@ export async function scheduleDeadlineReminder(event: CalendarEvent): Promise<st
       `Your ${event.event_type} is due in 2 hours! Check your submission now.`,
       remindIn,
       { targetRoute: '/calendar', eventId: event.id },
-      'lecta-deadlines'
+      'lecta-deadlines',
+      `deadline-reminder:${event.id}:2h`
     );
     if (notifId) scheduledIds.push(notifId);
   }
@@ -260,7 +271,7 @@ export async function syncAllDeadlineReminders(
 ): Promise<void> {
   try {
     const rawMap = await safeStorage.getItem(STORAGE_REMINDER_KEY);
-    const reminderMap: Record<string, string[]> = rawMap ? JSON.parse(rawMap) : {};
+    const reminderMap: Record<string, string[]> = safeJsonParse(rawMap, {});
     const validEventIds = new Set(events.map((e) => e.id));
 
     // Cancel reminders for deleted or completed events
@@ -291,76 +302,88 @@ export async function syncAllDeadlineReminders(
 
     await safeStorage.setItem(STORAGE_REMINDER_KEY, JSON.stringify(reminderMap));
   } catch (err) {
-    console.error('Error syncing deadline reminders:', err);
+    log.error('Error syncing deadline reminders:', err);
   }
 }
 
-/**
- * Add a calendar deadline directly into the user's Daily Focus task list for today.
- */
-export async function addDeadlineToDailyFocus(
-  deadline: EnrichedDeadline
-): Promise<{ success: boolean; message: string }> {
-  try {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const key = `@lecta_daily_focus_tasks_${todayStr}`;
-    const stored = await safeStorage.getItem(key);
-    const tasks: any[] = stored ? JSON.parse(stored) : [];
+const CLASS_REMINDER_PREFIX = 'class-reminder:';
+const CLASS_REMINDER_LEAD_MINUTES = 15;
 
-    const existing = tasks.find(
-      (t) => t.calendarEventId === deadline.id || t.title.toLowerCase() === deadline.title.toLowerCase()
-    );
-
-    if (existing) {
-      return { success: false, message: 'This deadline is already in today’s Daily Focus list.' };
-    }
-
-    const newTask = {
-      id: `task_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-      title: deadline.title,
-      course: deadline.courses?.code || deadline.event_type || 'Study',
-      time: deadline.status === 'due_today' ? '45 min' : '30 min',
-      done: false,
-      calendarEventId: deadline.id,
-      dueDate: deadline.due_date,
-    };
-
-    tasks.unshift(newTask);
-    await safeStorage.setItem(key, JSON.stringify(tasks));
-    return { success: true, message: `Added "${deadline.title}" to today’s Daily Focus!` };
-  } catch (err: any) {
-    console.error('Error adding deadline to Daily Focus:', err);
-    return { success: false, message: err?.message || 'Failed to add task.' };
-  }
-}
-
-/**
- * Schedule a 15-minute advance alert for an upcoming class today.
- */
-export async function scheduleClassReminder(classItem: {
+export interface ClassReminderInput {
   id: string;
   title: string;
   venue?: string;
   startTime: string;
   startMinutes?: number;
-}): Promise<string | undefined> {
-  const isEnabled = await areNotificationsEnabled();
-  if (!isEnabled || typeof classItem.startMinutes !== 'number') return;
-
-  const now = new Date();
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const minutesUntilClass = classItem.startMinutes - currentMinutes;
-  const minutesUntilReminder = minutesUntilClass - 15; // 15 minutes prior
-
-  if (minutesUntilReminder > 0) {
-    const secondsFromNow = minutesUntilReminder * 60;
-    return await scheduleLocalNotification(
-      `🔔 Lecture in 15 Minutes: ${classItem.title}`,
-      `Starting at ${classItem.startTime} in ${classItem.venue || 'Lecture Hall'}. Don't be late!`,
-      secondsFromNow,
-      { targetRoute: '/timetable', classId: classItem.id },
-      'lecta-deadlines'
-    );
-  }
 }
 
+function localDateKey(d: Date): string {
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+// Serialise syncs: the timetable can load from cache and from the network within
+// milliseconds of each other, and two overlapping syncs must not interleave.
+let classReminderSync: Promise<void> = Promise.resolve();
+
+/**
+ * Make the device's scheduled class reminders match today's classes exactly:
+ * one reminder per class, 15 minutes before it starts.
+ *
+ * Idempotent. Every reminder has a stable identifier (`class-reminder:<date>:<classId>`),
+ * so scheduling it again replaces the pending one. Reminders for classes that are no
+ * longer on today's timetable are cancelled, as are the random-ID class reminders that
+ * older builds stacked up on every timetable load.
+ */
+export function syncTodayClassReminders(classes: ClassReminderInput[]): Promise<void> {
+  classReminderSync = classReminderSync
+    .catch(() => {})
+    .then(() => runClassReminderSync(classes));
+  return classReminderSync;
+}
+
+async function runClassReminderSync(classes: ClassReminderInput[]): Promise<void> {
+  try {
+    const now = new Date();
+    const dateKey = localDateKey(now);
+    const enabled = await areNotificationsEnabled();
+
+    const desired = new Map<string, { cls: ClassReminderInput; secondsFromNow: number }>();
+    if (enabled) {
+      for (const cls of classes) {
+        if (typeof cls.startMinutes !== 'number' || cls.startMinutes < 0) continue;
+        const remindAt = new Date(now);
+        remindAt.setHours(0, cls.startMinutes - CLASS_REMINDER_LEAD_MINUTES, 0, 0);
+        const secondsFromNow = (remindAt.getTime() - now.getTime()) / 1000;
+        if (secondsFromNow <= 0) continue;
+        desired.set(`${CLASS_REMINDER_PREFIX}${dateKey}:${cls.id}`, { cls, secondsFromNow });
+      }
+    }
+
+    // Drop stale reminders: ones for classes no longer scheduled today, and legacy
+    // random-ID class reminders (identified by their `classId` payload).
+    const scheduled = await getScheduledNotifications();
+    for (const req of scheduled) {
+      const id = req.identifier;
+      const isOurs = id.startsWith(CLASS_REMINDER_PREFIX);
+      const isLegacy = !isOurs && req.content?.data && (req.content.data as any).classId != null;
+      if ((isOurs && !desired.has(id)) || isLegacy) {
+        await cancelScheduledNotification(id);
+      }
+    }
+
+    for (const [identifier, { cls, secondsFromNow }] of desired) {
+      await scheduleLocalNotification(
+        `🔔 Lecture in 15 Minutes: ${cls.title}`,
+        `Starting at ${cls.startTime} in ${cls.venue || 'Lecture Hall'}. Don't be late!`,
+        secondsFromNow,
+        { targetRoute: '/timetable', classId: cls.id },
+        'lecta-deadlines',
+        identifier
+      );
+    }
+  } catch (err) {
+    log.error('Error syncing class reminders:', err);
+  }
+}

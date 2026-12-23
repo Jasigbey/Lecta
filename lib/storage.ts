@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { log } from '../lib/logger';
 
 const memoryStorage = new Map<string, string>();
 
@@ -36,7 +37,7 @@ export const safeStorage = {
 
       return memoryStorage.get(key) ?? null;
     } catch (e) {
-      console.warn(`[storage] getItem error for key "${key}", using memory fallback:`, e);
+      log.warn(`[storage] getItem error for key "${key}", using memory fallback:`, e);
       return memoryStorage.get(key) || null;
     }
   },
@@ -66,7 +67,7 @@ export const safeStorage = {
 
       await AsyncStorage.setItem(key, value);
     } catch (e) {
-      console.warn(`[storage] setItem error for key "${key}", using memory fallback:`, e);
+      log.warn(`[storage] setItem error for key "${key}", using memory fallback:`, e);
       memoryStorage.set(key, value);
     }
   },
@@ -88,7 +89,7 @@ export const safeStorage = {
         SecureStore.deleteItemAsync(key).catch(() => {}),
       ]);
     } catch (e) {
-      console.warn(`[storage] removeItem error for key "${key}":`, e);
+      log.warn(`[storage] removeItem error for key "${key}":`, e);
       memoryStorage.delete(key);
     }
   },

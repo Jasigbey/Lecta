@@ -2,6 +2,8 @@ import type { QueryClient } from '@tanstack/react-query';
 import { supabase } from './supabase';
 import { safeStorage } from './storage';
 import { formatLastMessagePreview } from './chat-attachments';
+import { safeJsonParse } from '../lib/safe-json';
+import { log } from '../lib/logger';
 
 export interface ChatItemData {
   id: string;
@@ -49,10 +51,36 @@ export function formatChatTime(dateStr: string): string {
 export async function getLastReadMap(userId: string): Promise<Record<string, number>> {
   try {
     const raw = await safeStorage.getItem(getLastReadStorageKey(userId));
-    return raw ? JSON.parse(raw) : {};
+    return safeJsonParse(raw, {});
   } catch {
     return {};
   }
+}
+
+let serverReadAvailable = true;
+const lastServerSync: Record<string, number> = {};
+
+/** Fire-and-forget: persists "read" on the server (throttled). Silent if the migration is missing. */
+function syncReadToServer(userId: string, conversationId: string) {
+  if (!serverReadAvailable) return;
+  const now = Date.now();
+  if (now - (lastServerSync[conversationId] || 0) < 1500) return;
+  lastServerSync[conversationId] = now;
+  (async () => {
+    try {
+      const raw = await safeStorage.getItem(`@lecta_privacy_settings_${userId}`);
+      const share = safeJsonParse<any>(raw, {}).readReceipts !== false;
+      const { error } = await supabase.rpc('mark_conversation_read', {
+        p_conversation_id: conversationId,
+        p_share_receipt: share,
+      });
+      if (error && /does not exist|schema cache|not found/i.test(error.message || '')) {
+        serverReadAvailable = false;
+      }
+    } catch {
+      // offline: local tracking still works
+    }
+  })();
 }
 
 export async function markConversationRead(
@@ -72,8 +100,10 @@ export async function markConversationRead(
       await safeStorage.setItem(getLastReadStorageKey(userId), JSON.stringify(map));
     }
   } catch (err) {
-    console.warn('Could not persist conversation read timestamp:', err);
+    log.warn('Could not persist conversation read timestamp:', err);
   }
+
+  syncReadToServer(userId, conversationId);
 
   queryClient.setQueryData(['chats', userId], (oldChats: any) => {
     if (!Array.isArray(oldChats)) return oldChats;
@@ -115,6 +145,11 @@ export async function fetchChatsData(userId: string): Promise<ChatItemData[]> {
     }
   }
 
+  const directConversationIds = uniqueParticipants
+    .map((p: any) => (Array.isArray(p.chat_conversations) ? p.chat_conversations[0] : p.chat_conversations))
+    .filter((c: any) => c?.id && !c.is_group)
+    .map((c: any) => c.id as string);
+
   const conversationIds = uniqueParticipants
     .map((p: any) => {
       const conv = Array.isArray(p.chat_conversations)
@@ -126,8 +161,13 @@ export async function fetchChatsData(userId: string): Promise<ChatItemData[]> {
 
   if (conversationIds.length === 0) return [];
 
+  // Preferred path: one server call gives last message + unread per chat (no per-chat message cap).
+  const summaries = await fetchServerSummaries();
+
   const [{ data: allMessages }, { data: otherParticipants }] = await Promise.all([
-    supabase
+    summaries
+      ? Promise.resolve({ data: [] as any[] })
+      : supabase
       .from('chat_messages')
       .select('id, conversation_id, sender_id, content, created_at')
       .in('conversation_id', conversationIds)
@@ -136,11 +176,17 @@ export async function fetchChatsData(userId: string): Promise<ChatItemData[]> {
     supabase
       .from('chat_participants')
       .select('conversation_id, user_id, profiles(full_name, avatar_url)')
-      .in('conversation_id', conversationIds)
-      .neq('user_id', userId),
+      .in('conversation_id', directConversationIds)
+      .neq('user_id', userId)
+      .limit(Math.max(directConversationIds.length * 2, 20)),
   ]);
 
   const latestMessageMap: Record<string, { content: string; created_at: string }> = {};
+  if (summaries) {
+    for (const [cid, sm] of Object.entries(summaries)) {
+      if (sm.last_created_at) latestMessageMap[cid] = { content: sm.last_content || '', created_at: sm.last_created_at };
+    }
+  }
   const lastSentByMeTsMap: Record<string, number> = {};
   const messagesByConv: Record<string, { sender_id: string; created_at: string }[]> = {};
 
@@ -191,10 +237,12 @@ export async function fetchChatsData(userId: string): Promise<ChatItemData[]> {
       const lastSentTs = lastSentByMeTsMap[conv.id] || 0;
       const effectiveReadTs = Math.max(lastReadTs, lastSentTs);
 
-      const unreadCount = (messagesByConv[conv.id] || []).filter((m) => {
-        if (m.sender_id === userId) return false;
-        return new Date(m.created_at).getTime() > effectiveReadTs;
-      }).length;
+      const unreadCount = summaries
+        ? summaries[conv.id]?.unread_count ?? 0
+        : (messagesByConv[conv.id] || []).filter((m) => {
+            if (m.sender_id === userId) return false;
+            return new Date(m.created_at).getTime() > effectiveReadTs;
+          }).length;
 
       return {
         id: conv.id,
@@ -207,8 +255,8 @@ export async function fetchChatsData(userId: string): Promise<ChatItemData[]> {
         unread: unreadCount,
         isGroup: conv.is_group,
         initials: chatName.substring(0, 2).toUpperCase(),
-        bgColor: conv.color_bg || '#dbeafe',
-        textColor: conv.color_text || '#1d4ed8',
+        bgColor: conv.color_bg || '#e5e5e5',
+        textColor: conv.color_text || '#171717',
         avatarUrl: conv.is_group ? null : otherProf?.avatar_url || null,
         isRead: unreadCount === 0,
         isPinned: p.is_pinned,
@@ -216,4 +264,25 @@ export async function fetchChatsData(userId: string): Promise<ChatItemData[]> {
       } as ChatItemData;
     })
     .filter(Boolean) as ChatItemData[];
+}
+
+interface ServerSummary {
+  conversation_id: string;
+  last_content: string | null;
+  last_sender_id: string | null;
+  last_created_at: string | null;
+  unread_count: number;
+}
+
+/** Returns null when the RPC is not deployed yet, so callers use the client-side fallback. */
+async function fetchServerSummaries(): Promise<Record<string, ServerSummary> | null> {
+  try {
+    const { data, error } = await supabase.rpc('get_chat_summaries');
+    if (error || !Array.isArray(data)) return null;
+    const map: Record<string, ServerSummary> = {};
+    for (const row of data as ServerSummary[]) map[row.conversation_id] = row;
+    return map;
+  } catch {
+    return null;
+  }
 }

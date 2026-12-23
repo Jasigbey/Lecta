@@ -1,0 +1,910 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>echo. launch film</title>
+<style>
+@font-face{font-family:"Archivo";src:url("assets/fonts/Archivo%5Bwdth,wght%5D.ttf") format("truetype");font-weight:100 900;font-stretch:62% 125%}
+@font-face{font-family:"Geist";src:url("assets/fonts/Geist%5Bwght%5D.ttf") format("truetype");font-weight:100 900}
+:root{--canvas:#F3F0EA;--ink:#0C0C0D}
+*{box-sizing:border-box}
+html,body{margin:0;width:1440px;height:1440px;overflow:hidden;background:var(--canvas)}
+#stage{position:relative;width:1440px;height:1440px;overflow:hidden;background:var(--canvas);font-family:"Geist",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+.sec{position:absolute;left:0;top:0;width:1440px;height:1440px;display:none;overflow:hidden}
+.world{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0}
+.abs{position:absolute;left:0;top:0}
+canvas.screen{position:absolute;left:0;top:0;width:1440px;height:1440px}
+#cursor{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:1000}
+</style></head>
+<body><div id="stage"></div>
+<script type="module">
+// =====================================================================================
+// echo. launch film. Every style is computed from t inside seek(t): no transitions,
+// no timers, no state between frames. Springs are closed-form step responses.
+// =====================================================================================
+const W = 1440, H = 1440, C = 720;
+const PHOTOS = { // swap stand-ins for the real photos here
+  P1: 'photos/standin/p1.jpg', P2day: 'photos/standin/p2-day.jpg', P2gold: 'photos/standin/p2-gold.jpg',
+  P3: 'photos/standin/p3.jpg', P10: 'photos/standin/p10.jpg',
+  P4: 'photos/standin/p4.jpg', P5: 'photos/standin/p5.jpg', P6: 'photos/standin/p6.jpg', P7: 'photos/standin/p7.jpg', P8: 'photos/standin/p8.jpg', P9: 'photos/standin/p9.jpg',
+};
+const WALL_VIDEO = 'assets/footage/wall-intra-1512x1792-60fps.mp4';
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0)); return t * t * (3 - 2 * t); };
+const B = (b) => b * 0.5; // beat -> seconds
+function spring(tau, resp = 0.45, damp = 0.85) { // unit step response, closed form
+  if (tau <= 0) return 0;
+  const w = 2 * Math.PI / resp;
+  if (damp < 1) { const wd = w * Math.sqrt(1 - damp * damp); return 1 - Math.exp(-damp * w * tau) * (Math.cos(wd * tau) + (damp * w / wd) * Math.sin(wd * tau)); }
+  return 1 - Math.exp(-w * tau) * (1 + w * tau);
+}
+// a value with many targets is the sum of one spring per change: keys [time, value, resp, damp]
+function trk(t, keys) { let v = keys[0][1]; for (let i = 1; i < keys.length; i++) { const k = keys[i]; v += (k[1] - keys[i - 1][1]) * spring(t - k[0], k[2] ?? 0.45, k[3] ?? 0.85); } return v; }
+function trkN(t, keys) { const v = keys[0][1].slice(); for (let i = 1; i < keys.length; i++) { const k = keys[i], s = spring(t - k[0], k[2] ?? 0.45, k[3] ?? 0.85); for (let j = 0; j < v.length; j++) v[j] += (k[1][j] - keys[i - 1][1][j]) * s; } return v; }
+const pulse = (t, t0, up = 0.1, hold = 0.06) => clamp(spring(t - t0, up, 1) - spring(t - t0 - hold, up * 1.4, 1)); // click press 0..1..0
+// camera: [time, cx, cy, zoom, resp, damp]; zoom springs in log space
+function cam(t, keys) { const v = trkN(t, keys.map((k) => [k[0], [k[1], k[2], Math.log(k[3])], k[4] ?? 0.7, k[5] ?? 1])); return { cx: v[0], cy: v[1], z: Math.exp(v[2]) }; }
+const worldCSS = (c) => `translate(${C}px,${C}px) scale(${c.z}) translate(${-c.cx}px,${-c.cy}px)`;
+const toScreen = (c, x, y) => [(x - c.cx) * c.z + C, (y - c.cy) * c.z + C];
+
+// ---------- dom ----------
+const SVGNS = 'http://www.w3.org/2000/svg';
+function el(tag, cls, parent, style) { const e = document.createElement(tag); if (cls) e.className = cls; if (style) Object.assign(e.style, style); if (parent) parent.appendChild(e); return e; }
+function sv(tag, attrs, parent) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs || {}) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+const css = (e, s) => Object.assign(e.style, s);
+function box(e, x, y, w, h) { e.style.left = `${x}px`; e.style.top = `${y}px`; e.style.width = `${w}px`; e.style.height = `${h}px`; }
+function screenCanvas(parent) { const c = el('canvas', 'screen', parent); c.width = W; c.height = H; return c; }
+const stage = document.getElementById('stage');
+
+// ---------- assets ----------
+async function loadImg(src) { const im = new Image(); im.src = src; await im.decode(); return im; }
+function pixelsOf(img, maxDim = 2200) {
+  const s = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.round(img.naturalWidth * s), h = Math.round(img.naturalHeight * s);
+  const cv = new OffscreenCanvas(w, h), x = cv.getContext('2d'); x.drawImage(img, 0, 0, w, h);
+  const p = { w, h, d: x.getImageData(0, 0, w, h).data };
+  const f = 14, bw = Math.max(2, Math.round(w / f)), bh = Math.max(2, Math.round(h / f)); // frosted copy
+  const sm = new OffscreenCanvas(bw, bh), sx = sm.getContext('2d'); sx.imageSmoothingQuality = 'high'; sx.filter = 'blur(1.5px)'; sx.drawImage(cv, 0, 0, bw, bh);
+  p.blur = { w: bw, h: bh, d: sx.getImageData(0, 0, bw, bh).data, k: bw / w };
+  return p;
+}
+function bilinear(p, x, y, ch) {
+  x = clamp(x - 0.5, 0, p.w - 1.001); y = clamp(y - 0.5, 0, p.h - 1.001);
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, d = p.d, i = (y0 * p.w + x0) * 4 + ch, r = p.w * 4;
+  return (d[i] * (1 - fx) + d[i + 4] * fx) * (1 - fy) + (d[i + r] * (1 - fx) + d[i + r + 4] * fx) * fy;
+}
+// cover-fit geometry of a photo inside a world rect (same as object-fit:cover + object-position)
+function coverFit(pw, ph, rect, focal = [0.5, 0.5]) { const s = Math.max(rect.w / pw, rect.h / ph); return { s, ox: rect.x + (rect.w - pw * s) * focal[0], oy: rect.y + (rect.h - ph * s) * focal[1] }; }
+// background sampler: screen px -> photo channel, through camera c (photo pixels p, displayed with cover in rect)
+function photoSampler(p, rect, c, focal) {
+  const f = coverFit(p.w, p.h, rect, focal), k = 1 / (c.z * f.s), bx = (-C / c.z + c.cx - f.ox) / f.s, by = (-C / c.z + c.cy - f.oy) / f.s;
+  return {
+    sample: (x, y, ch) => bilinear(p, x * k + bx, y * k + by, ch),
+    blur: (x, y, ch) => bilinear(p.blur, (x * k + bx) * p.blur.k, (y * k + by) * p.blur.k, ch),
+    uv: (x, y) => [(x * k + bx) / p.w, (y * k + by) / p.h],
+  };
+}
+
+// ---------- signed distance fields ----------
+function sdRRect(x, y, cx, cy, hw, hh, r) { r = Math.min(r, hw, hh); const qx = Math.abs(x - cx) - hw + r, qy = Math.abs(y - cy) - hh + r; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r; }
+function sdCircle(x, y, cx, cy, R) { return Math.hypot(x - cx, y - cy) - R; }
+function smin(a, b, k) { if (k <= 0) return Math.min(a, b); const h = clamp(0.5 + 0.5 * (b - a) / k); return lerp(b, a, h) - k * h * (1 - h); }
+function edt1d(f, n, d, v, z) {
+  let k = 0; v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+  for (let q = 1; q < n; q++) {
+    let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+    k++; v[k] = q; z[k] = s; z[k + 1] = Infinity;
+  }
+  k = 0; for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+}
+function edt2d(g, w, h) {
+  const n = Math.max(w, h), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  for (let x = 0; x < w; x++) { for (let y = 0; y < h; y++) f[y] = g[y * w + x]; edt1d(f, h, d, v, z); for (let y = 0; y < h; y++) g[y * w + x] = d[y]; }
+  for (let y = 0; y < h; y++) { for (let x = 0; x < w; x++) f[x] = g[y * w + x]; edt1d(f, w, d, v, z); for (let x = 0; x < w; x++) g[y * w + x] = d[x]; }
+}
+// canvas distance field of a text run: map, mask and highlights for glass glyphs all come from it
+function textSDF(text, font, letterSpacing = '0px', pad = 28, stretch = 'normal') {
+  const m = new OffscreenCanvas(8, 8).getContext('2d'); m.font = font; m.fontStretch = stretch; m.letterSpacing = letterSpacing; const mt = m.measureText(text);
+  const left = Math.ceil(mt.actualBoundingBoxLeft) + pad, asc = Math.ceil(mt.actualBoundingBoxAscent) + pad;
+  const w = left + Math.ceil(mt.actualBoundingBoxRight) + pad, h = asc + Math.ceil(mt.actualBoundingBoxDescent) + pad;
+  const cv = new OffscreenCanvas(w, h), x = cv.getContext('2d'); x.font = font; x.fontStretch = stretch; x.letterSpacing = letterSpacing; x.fillStyle = '#fff'; x.fillText(text, left, asc);
+  const a = x.getImageData(0, 0, w, h).data, n = w * h, INF = 1e20, fin = new Float64Array(n), fout = new Float64Array(n);
+  for (let i = 0; i < n; i++) { const al = a[i * 4 + 3] / 255; fin[i] = al >= 0.5 ? INF : 0; fout[i] = al >= 0.5 ? 0 : INF; }
+  edt2d(fin, w, h); edt2d(fout, w, h);
+  const d = new Float32Array(n); for (let i = 0; i < n; i++) d[i] = Math.sqrt(fout[i]) - Math.sqrt(fin[i]);
+  return { w, h, d, ox: left, oy: asc, advance: mt.width };
+}
+function texSDF(T, x, y) { // bilinear lookup, outside -> distance to the texture box + edge value
+  const cx = clamp(x - 0.5, 0, T.w - 1.001), cy = clamp(y - 0.5, 0, T.h - 1.001), x0 = cx | 0, y0 = cy | 0, fx = cx - x0, fy = cy - y0, i = y0 * T.w + x0, d = T.d;
+  const v = (d[i] * (1 - fx) + d[i + 1] * fx) * (1 - fy) + (d[i + T.w] * (1 - fx) + d[i + T.w + 1] * fx) * fy;
+  return v + Math.hypot(x - 0.5 - cx, y - 0.5 - cy);
+}
+
+// ---------- liquid glass ----------
+// The glass recipe: each glass element samples its own copy of the scene behind it, displaced along the
+// shape's distance-field normal (strongest at the rim), with three slightly different displacement scales
+// for R, G and B (chromatic edges), plus a rim light. Rendered with bilinear sampling into a screen canvas.
+const gScratch = new OffscreenCanvas(64, 64), gCtx = gScratch.getContext('2d');
+function drawGlass(ctx, shape, bg, o = {}) {
+  const refract = o.refract ?? 16, bevel = o.bevel ?? 18, disp = o.disp ?? [1, 1.08, 1.16], frost = o.frost ?? 0, tint = o.tint ?? [255, 255, 255, 0.05];
+  const inkE = o.inkEdge ?? 0, inkW = o.inkWidth ?? 2.4, rimS = o.rim ?? 0.8, rimW = o.rimWidth ?? 2.6, edgeS = o.edge ?? 0.28, L = o.light ?? [-0.55, -0.83], sh = o.shadow, mag = o.magnify, op = o.opacity ?? 1, f = shape.sdf;
+  const pad = sh ? sh.blur + Math.abs(sh.dy) + Math.abs(sh.dx || 0) + 2 : 2;
+  const x0 = Math.max(0, Math.floor(shape.bbox[0] - pad)), y0 = Math.max(0, Math.floor(shape.bbox[1] - pad));
+  const x1 = Math.min(W, Math.ceil(shape.bbox[2] + pad)), y1 = Math.min(H, Math.ceil(shape.bbox[3] + pad));
+  const w = x1 - x0, h = y1 - y0; if (w <= 0 || h <= 0 || op <= 0) return;
+  const img = new ImageData(w, h), D = img.data;
+  for (let j = 0; j < h; j++) {
+    const y = y0 + j + 0.5;
+    for (let i = 0; i < w; i++) {
+      const x = x0 + i + 0.5, d = f(x, y);
+      let A = 0, R = 0, G = 0, Bc = 0;
+      if (sh && d > -1.5) { const ds = f(x - (sh.dx || 0), y - sh.dy); A = sh.alpha * (1 - smooth(-sh.blur * 0.3, sh.blur, ds)) * op; }
+      if (d < 1) {
+        const e = 0.75, gx = f(x + e, y) - f(x - e, y), gy = f(x, y + e) - f(x, y - e), gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;
+        const depth = Math.max(0, -d), q = Math.min(1, depth / bevel), k = (1 - q) * (1 - q);
+        let sx = x, sy = y; if (mag) { sx = mag.cx + (x - mag.cx) / mag.k; sy = mag.cy + (y - mag.cy) / mag.k; }
+        const off = refract * k;
+        let cr = bg.sample(sx + nx * off * disp[0], sy + ny * off * disp[0], 0);
+        let cg = bg.sample(sx + nx * off * disp[1], sy + ny * off * disp[1], 1);
+        let cb = bg.sample(sx + nx * off * disp[2], sy + ny * off * disp[2], 2);
+        if (frost > 0) { cr = lerp(cr, bg.blur(sx, sy, 0), frost); cg = lerp(cg, bg.blur(sx, sy, 1), frost); cb = lerp(cb, bg.blur(sx, sy, 2), frost); }
+        cr = lerp(cr, tint[0], tint[3]); cg = lerp(cg, tint[1], tint[3]); cb = lerp(cb, tint[2], tint[3]);
+        if (inkE > 0) { const dk = 1 - inkE * Math.exp(-depth / inkW); cr *= dk; cg *= dk; cb *= dk; }
+        const ld = nx * L[0] + ny * L[1], rim = Math.exp(-depth / rimW);
+        const spec = rim * (rimS * Math.pow(Math.max(0, ld), 1.5) + 0.5 * rimS * Math.pow(Math.max(0, -ld), 2.4)) + edgeS * Math.exp(-depth / 0.8);
+        const shade = 1 - 0.12 * k * Math.max(0, -ld);
+        cr = cr * shade + (255 - cr * shade) * Math.min(1, spec); cg = cg * shade + (255 - cg * shade) * Math.min(1, spec); cb = cb * shade + (255 - cb * shade) * Math.min(1, spec);
+        const a = clamp(0.5 - d) * op, oa = a + A * (1 - a);
+        R = cr * a / (oa || 1); G = cg * a / (oa || 1); Bc = cb * a / (oa || 1); A = oa;
+      }
+      const p = (j * w + i) * 4; D[p] = R; D[p + 1] = G; D[p + 2] = Bc; D[p + 3] = A * 255;
+    }
+  }
+  if (gScratch.width < w || gScratch.height < h) { gScratch.width = Math.max(gScratch.width, w); gScratch.height = Math.max(gScratch.height, h); }
+  gCtx.clearRect(0, 0, w, h); gCtx.putImageData(img, 0, 0);
+  ctx.drawImage(gScratch, 0, 0, w, h, x0, y0, w, h);
+}
+const rrShape = (cx, cy, w, h, r) => ({ sdf: (x, y) => sdRRect(x, y, cx, cy, w / 2, h / 2, r), bbox: [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2] });
+const circleShape = (cx, cy, R) => ({ sdf: (x, y) => sdCircle(x, y, cx, cy, R), bbox: [cx - R, cy - R, cx + R, cy + R] });
+
+// ---------- iris: 6 blades around a hexagonal aperture ----------
+// Each blade is its two aperture vertices, both edge extensions out to the housing, and the SHORT arc between them.
+function irisPaths(R, a, rot) {
+  const V = [], U = [];
+  for (let i = 0; i < 6; i++) { const th = rot + i * Math.PI / 3; V.push([a * Math.cos(th), a * Math.sin(th)]); }
+  for (let i = 0; i < 6; i++) { const th = rot + i * Math.PI / 3 + Math.PI * 2 / 3; U.push([Math.cos(th), Math.sin(th)]); } // edge i direction V_i -> V_i+1
+  if (a * Math.cos(Math.PI / 6) >= R) return [];
+  const roots = (P, u) => { const b = P[0] * u[0] + P[1] * u[1], c = P[0] * P[0] + P[1] * P[1] - R * R, s = Math.sqrt(Math.max(0, b * b - c)); return [-b - s, -b + s]; };
+  const at = (P, u, s) => [P[0] + u[0] * s, P[1] + u[1] * s];
+  const arc = (P, Q) => `A ${R} ${R} 0 0 ${P[0] * Q[1] - P[1] * Q[0] > 0 ? 1 : 0} ${Q[0].toFixed(2)} ${Q[1].toFixed(2)}`;
+  const f = (P) => `${P[0].toFixed(2)} ${P[1].toFixed(2)}`;
+  const out = [];
+  for (let i = 0; i < 6; i++) {
+    const j = (i + 5) % 6, n = (i + 1) % 6;
+    if (a < R) { // aperture vertices inside the housing
+      const Bi = at(V[n], U[i], roots(V[n], U[i])[1]), Bp = at(V[i], U[j], roots(V[i], U[j])[1]);
+      out.push({ d: `M ${f(V[i])} L ${f(V[n])} L ${f(Bi)} ${arc(Bi, Bp)} Z`, edge: [V[i], V[n], Bi] });
+    } else { // vertices outside: the blade is the circular segment beyond its edge line
+      const [s0, s1] = roots(V[i], U[i]), P0 = at(V[i], U[i], s0), P1 = at(V[i], U[i], s1);
+      out.push({ d: `M ${f(P0)} L ${f(P1)} ${arc(P1, P0)} Z`, edge: [P0, P1] });
+    }
+  }
+  return out;
+}
+function irisSVG(parent) {
+  const g = sv('g', {}, parent), defs = sv('defs', {}, parent);
+  const grad = sv('linearGradient', { id: `blade${irisSVG.n = (irisSVG.n || 0) + 1}`, x1: 0, y1: 0, x2: 1, y2: 1 }, defs);
+  sv('stop', { offset: 0, 'stop-color': '#2A2A2E' }, grad); sv('stop', { offset: 1, 'stop-color': '#151517' }, grad);
+  const blades = [], edges = [];
+  for (let i = 0; i < 6; i++) blades.push(sv('path', { fill: `url(#blade${irisSVG.n})`, stroke: 'rgba(255,255,255,0.07)', 'stroke-width': 1.2 }, g));
+  for (let i = 0; i < 6; i++) edges.push(sv('path', { fill: 'none', stroke: 'rgba(255,255,255,0.30)', 'stroke-width': 1.1, 'stroke-linejoin': 'round' }, g));
+  return { g, update(cx, cy, R, a, rot) {
+    g.setAttribute('transform', `translate(${cx} ${cy})`);
+    const P = irisPaths(R, a, rot);
+    for (let i = 0; i < 6; i++) {
+      const b = P[i]; blades[i].setAttribute('d', b ? b.d : ''); edges[i].setAttribute('d', b ? `M ${b.edge.map((q) => q.map((v) => v.toFixed(2)).join(' ')).join(' L ')}` : '');
+    }
+  } };
+}
+
+// ---------- cursor (lives in world space, so it scales with the camera) ----------
+const CURSOR_D = 'M0 0 L0 23.5 L5.7 18 L9.7 26.8 L13.6 25.1 L9.7 16.5 L17.4 16.5 Z';
+const cursorSVG = sv('svg', { id: 'cursor', width: 1440, height: 1440, viewBox: '0 0 1440 1440' }, stage);
+const cursorG = sv('g', {}, cursorSVG);
+const cursorRing = sv('circle', { r: 26, fill: 'none', stroke: 'rgba(12,12,13,0.85)', 'stroke-width': 4, 'stroke-linecap': 'round', transform: 'rotate(-90)' }, cursorG);
+sv('path', { d: CURSOR_D, fill: '#0C0C0D', stroke: '#FFFFFF', 'stroke-width': 1.7, 'stroke-linejoin': 'round', style: 'filter:drop-shadow(0 1.5px 2.2px rgba(0,0,0,.38))' }, cursorG);
+function drawCursor(c, cur) {
+  if (!cur || cur.hidden) { cursorSVG.style.display = 'none'; return; }
+  cursorSVG.style.display = '';
+  const [sx, sy] = toScreen(c, cur.x, cur.y), s = 1.45 * c.z * (1 - 0.14 * (cur.press || 0));
+  cursorG.setAttribute('transform', `translate(${sx} ${sy}) scale(${s})`);
+  const ring = cur.ring || 0, rs = cur.ringScale ?? 1, circ = 2 * Math.PI * 26 * rs; // the long-press ring shrinks away, never vanishes
+  cursorRing.style.display = ring > 0.001 && rs > 0.001 ? '' : 'none';
+  cursorRing.setAttribute('r', 26 * rs);
+  cursorRing.setAttribute('stroke-dasharray', `${circ * ring} ${circ}`);
+}
+
+// =====================================================================================
+// SECTIONS. Each section draws one part of the take. Sections may overlap in time (a later one draws on
+// top), and every hand-off happens on frames that look the same either way: the same photo filling the
+// frame, or the frame covered edge to edge by one flat shape.
+// =====================================================================================
+const sections = [];
+function section(name, active) { const root = el('div', 'sec', stage); const s = { name, active, root }; sections.push(s); return s; }
+const A = {}; // loaded assets
+const INK = '#0C0C0D';
+const T_LAND = B(12);    // the zoom into P2 lands on the drop: OPEN -> GLASS
+const T_SBEG = B(21.9);  // P3 starts to open inside the orb: STAGE draws over GLASS
+const T_GEND = B(23.2);  // P3 has flooded the frame: GLASS stops
+const T_SEND = B(47.6);  // the #1 circle has flooded the frame black: STAGE -> WALL
+const T_RET = B(52.2);   // the print's black has flooded the frame: WALL -> OPEN (the return)
+// the zoom into P2 is a spring whose first crossing of 1 lands exactly on beat 12. OPEN and GLASS share it.
+const LAND_Z = 0.75, LAND_RESP = 2 * Math.PI * Math.sqrt(1 - LAND_Z * LAND_Z) * 0.5 / (Math.PI - Math.acos(LAND_Z));
+const landP = (t) => spring(t - B(11), LAND_RESP, LAND_Z);
+const ZA = 0.93, ZT = W / 420, P2C = [284, 284]; // bento framing zoom, P2-fills-the-frame zoom, P2 tile centre
+const REST = { x: 0, y: 0 }; // the first-frame cursor spot (OPEN.init sets it)
+const returnCursor = (t) => { const p = trkN(t, [[0, [1590, 1560]], [B(51.6), [REST.x, REST.y], 0.62, 1]]); return { x: p[0], y: p[1], press: 0 }; };
+const smoother = (x) => x * x * x * (x * (x * 6 - 15) + 10);
+let orbF = null; // GLASS: the orb in screen space, for STAGE
+
+// ---------------------------------- OPEN (beats 0-11, and the return on 52-53) ----------------------------------
+const OPEN = section('open', (t) => t < T_LAND || t >= T_RET);
+{
+  const world = el('div', 'world', OPEN.root);
+  const wm = sv('svg', { width: 1, height: 1, style: 'position:absolute;left:0;top:0;overflow:visible' }, world);
+  // the 3x3 grid that reflows into a bento (row-major; the centre tile is the period itself)
+  const TILE = 420, GAP = 16, STEP = TILE + GAP, G0 = C - (3 * TILE + 2 * GAP) / 2;
+  const ROWS = [[420, [420, 520, 320]], [452, [300, 560, 400]], [388, [520, 340, 400]]];
+  const SLOT = ['P2day', 'P4', 'P5', 'P6', 'P1', 'P7', 'P8', 'P9', 'P3'];
+  const PARENT = [1, 4, 1, 4, -1, 4, 7, 4, 7], T_UNF = [B(9), B(8), B(9), B(8), 0, B(8), B(9), B(8), B(9)];
+  const grid = [], bento = [];
+  { let y = G0; for (let r = 0; r < 3; r++) { let x = G0; const [h, ws] = ROWS[r]; for (let c = 0; c < 3; c++) { const i = r * 3 + c; grid[i] = { x: G0 + c * STEP, y: G0 + r * STEP, w: TILE, h: TILE }; bento[i] = { x, y, w: ws[c], h }; x += ws[c] + GAP; } y += h + GAP; } }
+  const tiles = [];
+  for (const i of [0, 2, 6, 8, 1, 3, 5, 7]) { const d = el('div', 'abs', world, { overflow: 'hidden', background: '#CFC9BF', display: 'none' }); tiles[i] = { d, im: el('img', 'abs', d, { width: '100%', height: '100%', objectFit: 'cover' }) }; } // corners sit under the plus tiles
+  const shape = el('div', 'abs', world, { background: 'var(--ink)', overflow: 'hidden' });
+  const p1 = el('img', 'abs', shape, { objectFit: 'cover', width: '100%', height: '100%' });
+  const labelLine = el('div', 'abs', shape, { overflow: 'hidden' });
+  const label = el('div', 'abs', labelLine, { whiteSpace: 'nowrap', color: '#fff', fontFamily: 'Geist', fontWeight: 600, fontSize: '52px', lineHeight: '64px', letterSpacing: '-0.01em' });
+  label.textContent = 'Stay close to your class.';
+  const irisHost = sv('svg', { width: 1, height: 1, style: 'position:absolute;left:0;top:0;overflow:visible;filter:drop-shadow(0 0 9px rgba(0,0,0,.55))' }, shape);
+  const iris = irisSVG(irisHost);
+  // small liquid-glass labels on four tiles
+  const lblCv = screenCanvas(OPEN.root), lctx = lblCv.getContext('2d');
+  const fgw = el('div', 'world', OPEN.root);
+  const LBL = [[1, 'Timetable'], [3, 'Chat'], [5, 'AI tutor'], [7, 'Deadlines']];
+  const lblEl = LBL.map(([, s]) => { const e = el('div', 'abs', fgw, { color: '#fff', fontFamily: 'Geist', fontWeight: 600, fontSize: '24px', lineHeight: '50px', whiteSpace: 'nowrap', textShadow: '0 1px 6px rgba(0,0,0,.28)', transformOrigin: '0 0', display: 'none' }); e.textContent = s; return e; });
+  const letters = [];
+  const M = {}; // measurements
+  OPEN.init = async () => {
+    p1.src = PHOTOS.P1;
+    for (let i = 0; i < 9; i++) if (tiles[i]) tiles[i].im.src = PHOTOS[SLOT[i]];
+    // wordmark measurements: per-letter advances across the wdth axis (Archivo, wght 800)
+    const probe = sv('svg', { width: 10, height: 10, style: 'position:absolute;left:-5000px;top:0' }, document.body);
+    const txt = sv('text', { x: 0, y: 100, style: 'font-family:Archivo;font-weight:800;font-size:100px' }, probe); txt.textContent = 'echo.';
+    const WD = [62, 75, 90, 105, 125];
+    M.adv = WD.map((wd) => { txt.style.fontVariationSettings = `"wdth" ${wd}, "wght" 800`; return [0, 1, 2, 3, 4].map((i) => txt.getSubStringLength(i, 1)); });
+    M.WD = WD; probe.remove();
+    const total = M.adv[4].reduce((a, b) => a + b, 0);
+    M.fs = 1060 / (total / 100); // font size so "echo." spans 1060 px
+    const k = M.fs / 100;
+    const ctx = new OffscreenCanvas(8, 8).getContext('2d'); ctx.font = `800 ${M.fs}px Archivo`; ctx.fontStretch = 'expanded';
+    const dot = ctx.measureText('.'), xh = ctx.measureText('x');
+    M.x0 = C - total * k / 2; M.base = C + xh.actualBoundingBoxAscent / 2 + 6;
+    M.pen = [M.x0]; for (let i = 0; i < 5; i++) M.pen.push(M.pen[i] + M.adv[4][i] * k);
+    M.dot = { x: M.pen[4] - dot.actualBoundingBoxLeft, y: M.base - dot.actualBoundingBoxAscent, w: dot.actualBoundingBoxLeft + dot.actualBoundingBoxRight, h: dot.actualBoundingBoxAscent + dot.actualBoundingBoxDescent };
+    const pc = new OffscreenCanvas(200, 200), px = pc.getContext('2d'); px.font = `800 300px Archivo`; px.fontStretch = 'expanded'; px.fillText('.', 50, 150);
+    const pd = px.getImageData(0, 0, 200, 200).data; let cov = 0, x0 = 200, x1 = 0, y0 = 200, y1 = 0;
+    for (let y = 0; y < 200; y++) for (let x = 0; x < 200; x++) { const a = pd[(y * 200 + x) * 4 + 3]; if (a > 127) { cov++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }
+    M.dotRound = cov / ((x1 - x0 + 1) * (y1 - y0 + 1)) < 0.9;
+    for (let i = 0; i < 4; i++) { const t = sv('text', { x: 0, y: 0, style: `font-family:Archivo;font-weight:800;font-size:${M.fs}px;fill:var(--ink)` }, wm); t.textContent = 'echo'[i]; letters.push(t); }
+    const lc = new OffscreenCanvas(8, 8).getContext('2d'); lc.font = '600 52px Geist'; lc.letterSpacing = '-0.52px';
+    M.labelW = lc.measureText(label.textContent).width;
+    M.pill = { w: Math.round(M.labelW + 140), h: 150 };
+    REST.x = M.dot.x + M.dot.w + 10; REST.y = M.dot.y + M.dot.h + 22;
+    A.tilePx = {}; for (const [i] of LBL) A.tilePx[i] = pixelsOf(await loadImg(PHOTOS[SLOT[i]]), 1200);
+    const lc2 = new OffscreenCanvas(8, 8).getContext('2d'); lc2.font = '600 24px Geist'; M.lblW = LBL.map(([, s]) => lc2.measureText(s).width);
+  };
+  const advAt = (i, wd) => { const j = M.WD.findIndex((v, n) => wd <= M.WD[n + 1]); const n = Math.max(0, Math.min(M.WD.length - 2, j < 0 ? M.WD.length - 2 : j)); const u = (wd - M.WD[n]) / (M.WD[n + 1] - M.WD[n]); return lerp(M.adv[n][i], M.adv[n + 1][i], u); };
+  function wdthFor(i, target) { // invert advance(wdth) for letter i
+    let lo = 62, hi = 125; if (advAt(i, lo) >= target) return 62;
+    for (let it = 0; it < 30; it++) { const mid = (lo + hi) / 2; if (advAt(i, mid) < target) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+  const unf = (i, t) => spring(t - T_UNF[i], 0.42, 0.8);
+  const reflow = (t) => spring(t - B(10), 0.5, 0.8);
+  const tilePos = (i, t) => { if (i === 4) return [grid[4].x, grid[4].y]; const k = unf(i, t), [px, py] = tilePos(PARENT[i], t), p = grid[PARENT[i]]; return [px + k * (grid[i].x - p.x), py + k * (grid[i].y - p.y)]; };
+  function tileRect(i, t) { // slides out from behind its parent (2D, no flip), then reflows into the bento
+    const [x, y] = tilePos(i, t), g = grid[i], b = bento[i], rf = reflow(t), s = lerp(0.96, 1, clamp(unf(i, t)));
+    return { x: x + (1 - s) * g.w / 2 + rf * (b.x - g.x), y: y + (1 - s) * g.h / 2 + rf * (b.y - g.y), w: s * g.w + rf * (b.w - g.w), h: s * g.h + rf * (b.h - g.h) };
+  }
+  const D = 780;
+  OPEN.update = (t) => {
+    const ret = t >= T_RET;
+    let c = { cx: C, cy: C, z: 1 };
+    if (!ret) {
+      c = cam(t, [[0, C, C, 1], [B(1), C, C, 1.05, 0.9], [B(4), C, C, 1.2, 0.75], [B(6.4), C, C, 1.0, 0.75], [B(7.8), C, C, ZA, 0.8]]);
+      if (t >= B(11)) { const p = landP(t), pc = 1 - (1 - Math.min(1, p)) ** 2; c = { cx: lerp(c.cx, P2C[0], pc), cy: lerp(c.cy, P2C[1], pc), z: Math.exp(lerp(Math.log(c.z), Math.log(ZT), p)) }; } // screen-studio zoom into P2
+    }
+    world.style.transform = fgw.style.transform = worldCSS(c);
+    // wordmark accordion: every letter moves toward the dot by the same factor; width follows (wdth axis, then scale)
+    const kq = ret ? spring(t - B(53), 0.34, 0.8) : 1 - spring(t - 0.02, 0.4, 1);
+    const k = M.fs / 100, dcx = M.dot.x + M.dot.w / 2, dcy = M.dot.y + M.dot.h / 2;
+    for (let i = 0; i < 4; i++) {
+      const full = M.adv[4][i] * k * kq, wd = wdthFor(i, M.adv[4][i] * kq), s = full / (advAt(i, wd) * k);
+      const L = dcx + (M.pen[i] - dcx) * kq;
+      letters[i].style.display = kq > 0.004 ? '' : 'none';
+      letters[i].style.fontVariationSettings = `"wdth" ${wd.toFixed(2)}, "wght" 800`;
+      letters[i].setAttribute('transform', `translate(${L.toFixed(2)} ${dcy.toFixed(2)}) scale(${s.toFixed(4)}) translate(0 ${(M.base - dcy).toFixed(2)})`);
+    }
+    // the period is the shape: dot -> pill -> circle -> square -> tile -> bento tile. On the return: flood -> pill -> dot.
+    const pr = M.dotRound ? 0.5 : 0.08, bP = bento[4];
+    const g = ret
+      ? trkN(t, [[T_RET, [C, C, 2400, 2400, 0.5]], [T_RET, [C, C, M.pill.w, M.pill.h, 0.5], 0.4, 0.92], [B(52.6), [dcx, dcy, M.dot.w, M.dot.h, pr], 0.26, 0.9]])
+      : trkN(t, [[0, [dcx, dcy, M.dot.w, M.dot.h, pr]], [B(1), [C, C, M.pill.w, M.pill.h, 0.5], 0.55, 0.68], [B(4), [C, C, D, D, 0.5], 0.42, 0.82], [B(6), [C, C, D, D, 0.046], 0.42, 0.78], [B(7), [C, C, TILE, TILE, 0.062], 0.45, 0.86], [B(10), [bP.x + bP.w / 2, bP.y + bP.h / 2, bP.w, bP.h, 26 / bP.h], 0.5, 0.8]]);
+    const [sx, sy, sw, sh, rho] = g;
+    box(shape, sx - sw / 2, sy - sh / 2, sw, sh); shape.style.borderRadius = `${rho * Math.min(sw, sh)}px`;
+    // the tagline rises out of its own mask line
+    labelLine.style.display = !ret && t < B(5) - 0.06 ? '' : 'none';
+    box(labelLine, (sw - M.labelW) / 2 - 4, (sh - 64) / 2, M.labelW + 8, 64);
+    label.style.transform = `translate(4px, ${(1 - spring(t - B(2), 0.45, 0.8)) * 70}px)`;
+    // iris: closes over the label on beat 4, snaps open onto P1 on beat 5
+    const o = ret ? 2 : Math.max(0, trk(t, [[0, 1.3], [B(4) + 0.03, 0, 0.36, 0.72], [B(5), 1.3, 0.3, 0.62]]));
+    p1.style.display = !ret && t >= B(5) - 0.06 ? '' : 'none';
+    const R = Math.hypot(sw, sh) / 2 + 2;
+    iris.update(sw / 2, sh / 2, R, o * 1.16 * R, -Math.PI / 2 + (1 - Math.min(1, o)) * Math.PI / 5);
+    // the grid unfolds from behind the centre tile (beats 8-9) and reflows into a bento (beat 10)
+    for (let i = 0; i < 9; i++) {
+      if (i === 4) continue;
+      const tl = tiles[i], on = !ret && t >= T_UNF[i];
+      tl.d.style.display = on ? '' : 'none'; if (!on) continue;
+      const r = tileRect(i, t); box(tl.d, r.x, r.y, r.w, r.h);
+      tl.d.style.borderRadius = `${i === 0 && t >= B(11) ? 26 * (1 - Math.min(1, landP(t))) : 26}px`; // P2 squares off as it fills the frame
+    }
+    // liquid-glass labels pop onto four tiles
+    lctx.clearRect(0, 0, W, H);
+    LBL.forEach(([i], j) => {
+      const e = lblEl[j], ls = ret ? 0 : Math.max(0, spring(t - (B(10) + 0.14 + j * 0.07), 0.3, 0.6));
+      e.style.display = ls > 0.002 ? '' : 'none'; if (ls <= 0.002) return;
+      const r = tileRect(i, t), pw = M.lblW[j] + 44, ph = 50, cx = r.x + 20 + pw / 2, cy = r.y + r.h - 20 - ph / 2;
+      const [scx, scy] = toScreen(c, cx, cy);
+      drawGlass(lctx, rrShape(scx, scy, pw * ls * c.z, ph * ls * c.z, 25 * ls * c.z), photoSampler(A.tilePx[i], r, c), { refract: 9 * c.z, bevel: 12 * c.z, frost: 0.3, tint: [255, 255, 255, 0.12], rim: 0.9, shadow: { dy: 4 * c.z, blur: 12 * c.z, alpha: 0.14 } });
+      css(e, { transform: `translate(${cx}px, ${cy}px) scale(${ls}) translate(${-pw / 2 + 22}px, ${-ph / 2}px)` });
+    });
+    // cursor
+    let cur;
+    if (ret) cur = returnCursor(t);
+    else {
+      const cp = trkN(t, [[0, [REST.x, REST.y]], [B(1.3), [C + M.pill.w / 2 - 60, C + 96], 0.6, 1], [B(2.6), [C + M.pill.w / 2 - 92, C + 26], 0.5, 0.95], [B(3.3), [C + 430, C + 330], 0.7, 1], [B(9.2), [452, 458], 0.6, 1], [B(11) + 0.1, [650, 660], 0.34, 1]]);
+      cur = { x: cp[0], y: cp[1], press: Math.max(pulse(t, 0), pulse(t, B(3) - 0.05), pulse(t, B(11) - 0.04)) };
+    }
+    return { c, cur };
+  };
+}
+
+// ---------------------------------- GLASS (beats 12-23) ----------------------------------
+const GLASS = section('glass', (t) => t >= T_LAND && t < T_GEND);
+{
+  const bg = screenCanvas(GLASS.root), gl = screenCanvas(GLASS.root);
+  const fg = el('div', 'world', GLASS.root);
+  const ICONS = [
+    '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+    '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    '<path d="M4 7h9M17.5 7H20M4 17h2.5M11 17h9"/><circle cx="15" cy="7" r="2.3"/><circle cx="8.7" cy="17" r="2.3"/>',
+    '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5h-14z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  ];
+  const icons = ICONS.map((p) => { const e = el('div', 'abs', fg, { width: '44px', height: '44px', transformOrigin: '50% 50%', display: 'none' }); e.innerHTML = `<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="${INK}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`; return e; });
+  const chipT = el('div', 'abs', fg, { whiteSpace: 'nowrap', display: 'flex', alignItems: 'baseline', gap: '12px', fontFamily: 'Geist', transformOrigin: '0 0' });
+  const chipTime = el('span', '', chipT, { fontWeight: 650, fontSize: '32px', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' });
+  const chipCls = el('span', '', chipT, { fontWeight: 520, fontSize: '22px', opacity: 0.62 });
+  const lbl0 = el('div', 'abs', fg, { fontWeight: 560, fontSize: '22px', opacity: 0.55, fontVariantNumeric: 'tabular-nums' }); lbl0.textContent = '08:00';
+  const lbl1 = el('div', 'abs', fg, { fontWeight: 560, fontSize: '22px', opacity: 0.55, fontVariantNumeric: 'tabular-nums' }); lbl1.textContent = '19:00';
+  const bctx = bg.getContext('2d'), gctx = gl.getContext('2d');
+  const maskC = new OffscreenCanvas(256, 256), maskX = maskC.getContext('2d'), maskImg = maskX.createImageData(256, 256);
+  let rank, tmp, tmpX, glyphs;
+  const RECT = { x: 0, y: 0, w: W, h: H };
+  const TR = { y: 1132, x0: 262, x1: 1178, h: 62 }, TRW = TR.x1 - TR.x0; // slider track (world)
+  const WFS = 260, WBASE = 800, WCY = WBASE - 0.3 * WFS, ORB = { x: C, y: 760, r: 190 };
+  const T_POP = [6.25, 6.5, 6.75, 7.0, 7.25]; // "today" on eighth notes
+  GLASS.init = async () => {
+    A.P2day = await loadImg(PHOTOS.P2day); A.P2gold = await loadImg(PHOTOS.P2gold);
+    A.pxDay = pixelsOf(A.P2day); A.pxGold = pixelsOf(A.P2gold);
+    // relight order: the light edge rakes left -> right with the knob; bright surfaces catch it a little early,
+    // so the edge follows the picture instead of being a straight line
+    const s = new OffscreenCanvas(256, 256), sx = s.getContext('2d'); sx.drawImage(A.P2day, 0, 0, 256, 256);
+    const d = sx.getImageData(0, 0, 256, 256).data; rank = new Float32Array(256 * 256);
+    for (let i = 0; i < 256 * 256; i++) { const u = (i % 256 + 0.5) / 256, lum = (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]) / 255; rank[i] = u + 0.14 * (0.5 - lum); }
+    tmp = new OffscreenCanvas(W, H); tmpX = tmp.getContext('2d');
+    // the glass word: one distance field per letter (Archivo 800, wdth 125)
+    const font = `800 ${WFS}px Archivo`, m = new OffscreenCanvas(8, 8).getContext('2d'); m.font = font; m.fontStretch = 'expanded';
+    const word = 'today', left = C - m.measureText(word).width / 2;
+    glyphs = [...word].map((ch, i) => { const T = textSDF(ch, font, '0px', 24, 'expanded'), x = left + m.measureText(word.slice(0, i)).width; return { T, x, pcx: x + T.advance / 2, pcy: WCY, x0: x - T.ox, x1: x - T.ox + T.w, y0: WBASE - T.oy, y1: WBASE - T.oy + T.h }; });
+  };
+  function gcam(t) {
+    const c = cam(t, [[B(12), C, C, 1], [B(16.6), C, 1010, 1.12, 0.8], [B(18.2), 640, 1000, 1.2, 0.8], [B(19.6), 800, 990, 1.2, 0.8], [B(20.6), C, 880, 1.06, 0.8]]);
+    c.z = Math.max(1, c.z * Math.exp((landP(t) - 1) * Math.log(ZT / ZA))); // the zoom from OPEN overshoots full frame and settles
+    const half = C / c.z; c.cx = clamp(c.cx, half, W - half); c.cy = clamp(c.cy, half, H - half); // never show past the photo
+    return c;
+  }
+  const sOf = (t) => clamp(trk(t, [[0, 0], [B(18.1), 0.55, 0.55, 1], [B(19.2), 1, 0.6, 1]]));
+  function bar(t) { // the glass object after the melt: droplet -> toolbar -> slider track, which retracts into the orb on beat 21
+    const w0 = trk(t, [[0, 148], [B(16), 560, 0.36, 0.62], [B(17), TRW, 0.4, 0.82]]);
+    const h0 = trk(t, [[0, 148], [B(16), 96, 0.36, 0.62], [B(17), TR.h, 0.4, 0.82]]);
+    const f = clamp((t - B(15.4)) / (B(16) - B(15.4))), q = clamp(spring(t - B(21.1), 0.34, 1));
+    const w = w0 * (1 - q), h = h0 * (1 - q);
+    return { w0, w, h, cx: C + w0 / 2 - w / 2, cy: t < B(16) ? lerp(WCY, TR.y, f * f) : TR.y }; // the droplet falls and lands on beat 16
+  }
+  function knob(t) { // the knob becomes a lens while held, then lifts off into the orb
+    const b = bar(t), s = sOf(t), held = spring(t - B(18), 0.34, 0.66), kp = Math.max(0, spring(t - B(17.35), 0.3, 0.6));
+    const kx = lerp(C - b.w0 / 2 + 34, C + b.w0 / 2 - 34, s), kr = lerp(24, 80, held) * kp, ko = spring(t - B(21), 0.5, 0.72);
+    return { kx, held, ko, x: lerp(kx, ORB.x, ko), y: lerp(TR.y, ORB.y, ko), r: lerp(kr, ORB.r, ko) };
+  }
+  orbF = (t) => { const k = knob(t), c = gcam(t), [x, y] = toScreen(c, k.x, k.y); return { x, y, r: k.r * c.z }; };
+  GLASS.update = (t) => {
+    const c = gcam(t), z = c.z;
+    fg.style.transform = worldCSS(c);
+    // relight: drag progress -> a raking light edge (a moving mask between the day and golden-hour photos)
+    const s = sOf(t);
+    const se = lerp(-0.16, 1.16, s), EW = 0.035;
+    for (let i = 0; i < 256 * 256; i++) { const m = 1 - smooth(se - EW, se + EW, rank[i]); maskImg.data[i * 4 + 3] = m * 255; }
+    maskX.putImageData(maskImg, 0, 0);
+    const fitD = coverFit(A.P2day.naturalWidth, A.P2day.naturalHeight, RECT);
+    const drawPhoto = (x, im) => { x.setTransform(z, 0, 0, z, C - c.cx * z, C - c.cy * z); x.drawImage(im, fitD.ox, fitD.oy, im.naturalWidth * fitD.s, im.naturalHeight * fitD.s); };
+    bctx.setTransform(1, 0, 0, 1, 0, 0); bctx.clearRect(0, 0, W, H); drawPhoto(bctx, A.P2day);
+    if (s > 0) {
+      tmpX.setTransform(1, 0, 0, 1, 0, 0); tmpX.globalCompositeOperation = 'source-over'; tmpX.clearRect(0, 0, W, H); drawPhoto(tmpX, A.P2gold);
+      tmpX.globalCompositeOperation = 'destination-in'; tmpX.imageSmoothingQuality = 'high'; tmpX.drawImage(maskC, fitD.ox, fitD.oy, A.P2day.naturalWidth * fitD.s, A.P2day.naturalHeight * fitD.s); tmpX.globalCompositeOperation = 'source-over';
+      bctx.setTransform(1, 0, 0, 1, 0, 0); bctx.drawImage(tmp, 0, 0);
+    }
+    // every glass element samples exactly the relit photo behind it
+    const sd = photoSampler(A.pxDay, RECT, c), sg = photoSampler(A.pxGold, RECT, c);
+    const rankAt = (u, v) => { const x = clamp(u * 256 - 0.5, 0, 254.999), y = clamp(v * 256 - 0.5, 0, 254.999), x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * 256 + x0; return (rank[i] * (1 - fx) + rank[i + 1] * fx) * (1 - fy) + (rank[i + 256] * (1 - fx) + rank[i + 257] * fx) * fy; };
+    const mAt = (x, y) => { const [u, v] = sd.uv(x, y); return 1 - smooth(se - EW, se + EW, rankAt(u, v)); };
+    const relit = s <= 0 ? sd : { sample: (x, y, ch) => { const m = mAt(x, y); return lerp(sd.sample(x, y, ch), sg.sample(x, y, ch), m); }, blur: (x, y, ch) => { const m = mAt(x, y); return lerp(sd.blur(x, y, ch), sg.blur(x, y, ch), m); } };
+    gctx.clearRect(0, 0, W, H);
+    const GO = { refract: 20 * z, bevel: 20 * z, frost: 0.26, tint: [255, 255, 255, 0.14], rim: 1.2, edge: 0.35, inkEdge: 0.22, shadow: { dy: 8 * z, blur: 22 * z, alpha: 0.16 } };
+    const b = bar(t), dropD = (wx, wy) => sdRRect(wx, wy, b.cx, b.cy, b.w / 2, b.h / 2, Math.min(b.w, b.h) / 2);
+    const melt = smoother(clamp((t - B(15)) / 0.3));
+    if (melt < 1) {
+      // glass word "today": letters pop from zero on eighth notes, smooth-unioned (goo), then melt into one droplet
+      const live = [];
+      glyphs.forEach((g, i) => { const sc = spring(t - T_POP[i], 0.3, 0.52); if (sc > 0.01) live.push({ ...g, s: sc, bx0: g.pcx + (g.x0 - g.pcx) * sc, bx1: g.pcx + (g.x1 - g.pcx) * sc, by0: g.pcy + (g.y0 - g.pcy) * sc, by1: g.pcy + (g.y1 - g.pcy) * sc }); });
+      if (live.length) {
+        const kg = 6 * (1 - melt) + 54 * Math.sin(Math.PI * melt);
+        const f = (x, y) => {
+          const wx = (x - C) / z + c.cx, wy = (y - C) / z + c.cy; let d = 1e9;
+          for (const g of live) {
+            if (melt === 0) { const ex = Math.max(g.bx0 - wx, 0, wx - g.bx1), ey = Math.max(g.by0 - wy, 0, wy - g.by1); if (Math.hypot(ex, ey) > d + kg) continue; } // too far to change the union
+            let di = texSDF(g.T, (wx - g.pcx) / g.s + g.pcx - g.x + g.T.ox, (wy - g.pcy) / g.s + g.pcy - WBASE + g.T.oy) * g.s;
+            if (melt > 0) di = lerp(di, dropD(wx, wy), melt);
+            d = smin(d, di, kg);
+          }
+          return d * z;
+        };
+        let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for (const g of live) { x0 = Math.min(x0, g.bx0); x1 = Math.max(x1, g.bx1); y0 = Math.min(y0, g.by0); y1 = Math.max(y1, g.by1); }
+        if (melt > 0) { x0 = Math.min(x0, b.cx - b.w / 2); x1 = Math.max(x1, b.cx + b.w / 2); y0 = Math.min(y0, b.cy - b.h / 2); y1 = Math.max(y1, b.cy + b.h / 2); }
+        const pad = kg + 4, [sx0, sy0] = toScreen(c, x0 - pad, y0 - pad), [sx1, sy1] = toScreen(c, x1 + pad, y1 + pad);
+        drawGlass(gctx, { sdf: f, bbox: [sx0, sy0, sx1, sy1] }, relit, GO);
+      }
+    } else if (b.w > 0.5 && b.h > 0.5) {
+      const [bx, by] = toScreen(c, b.cx, b.cy);
+      drawGlass(gctx, rrShape(bx, by, b.w * z, b.h * z, Math.min(b.w, b.h) / 2 * z), relit, GO);
+    }
+    // toolbar icons pop from zero on beat 16 and collapse on the adjust click (beat 17)
+    icons.forEach((e, i) => { const sc = Math.max(0, spring(t - (B(16) + 0.06 + i * 0.06), 0.3, 0.55) - spring(t - (B(17) + i * 0.025), 0.2, 1)); e.style.display = sc > 0.002 ? '' : 'none'; css(e, { transform: `translate(${C + (i - 1.5) * 124 - 22}px, ${TR.y - 22}px) scale(${sc})` }); });
+    // knob -> lens -> orb
+    const kn = knob(t);
+    if (kn.r > 0.3) { const [kx, ky] = toScreen(c, kn.x, kn.y); drawGlass(gctx, circleShape(kx, ky, kn.r * z), relit, { refract: lerp(10, 18, kn.ko) * z, bevel: lerp(34, 44, kn.ko) * z, magnify: { cx: kx, cy: ky, k: lerp(1, 1.42, kn.held * (1 - kn.ko)) }, rim: 1.2, edge: 0.35, inkEdge: 0.18, tint: [255, 255, 255, 0.05], shadow: { dy: 12 * z, blur: 30 * z, alpha: 0.2 } }); }
+    // time chip above the knob: pops with the press, folds away on the release
+    const cs = Math.max(0, spring(t - B(18.05), 0.3, 0.62) - spring(t - B(21), 0.25, 1));
+    const hour = 8 + 11 * s, hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60 / 5) * 5;
+    chipTime.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    chipCls.textContent = hour < 10 ? 'CSM 491 · Graph Theory' : hour < 15 ? 'Next · CSM 481' : hour < 17 ? 'CSM 481 · Info Systems' : 'CSM 497 · Expert Systems';
+    chipT.style.display = cs > 0.002 ? 'flex' : 'none';
+    if (cs > 0.002) {
+      const cw = chipT.offsetWidth + 56, cy = TR.y - 128, cx = clamp(kn.kx, TR.x0 + cw / 2, TR.x1 - cw / 2);
+      const [csx, csy] = toScreen(c, cx, cy);
+      drawGlass(gctx, rrShape(csx, csy, cw * z * cs, 76 * z * cs, 38 * z * cs), relit, { refract: 12 * z, bevel: 16 * z, frost: 0.55, tint: [255, 255, 255, 0.16], shadow: { dy: 8 * z, blur: 22 * z, alpha: 0.12 } });
+      css(chipT, { transform: `translate(${cx}px, ${cy}px) scale(${cs}) translate(${-cw / 2 + 28}px, -22px)` });
+    }
+    // track labels never fade: the track's growing edge reveals them, the knob slides over them
+    const show = melt >= 1 && b.w > 1;
+    lbl0.style.display = lbl1.style.display = show ? '' : 'none';
+    if (show) {
+      const clipAt = (lx, ly) => { const f = (v) => v.toFixed(2), x0 = b.cx - b.w / 2 - lx, y0 = b.cy - b.h / 2 - ly, r = kn.r, hx = kn.x - lx - r, hy = kn.y - ly; return `path(evenodd, "M${f(x0)} ${f(y0)} H${f(x0 + b.w)} V${f(y0 + b.h)} H${f(x0)} Z M${f(hx)} ${f(hy)} a${f(r)} ${f(r)} 0 1 0 ${f(2 * r)} 0 a${f(r)} ${f(r)} 0 1 0 ${f(-2 * r)} 0 Z")`; };
+      const l0x = TR.x0 + 64, l1x = TR.x1 - 126, ly = TR.y - 15;
+      css(lbl0, { transform: `translate(${l0x}px, ${ly}px)`, clipPath: clipAt(l0x, ly) });
+      css(lbl1, { transform: `translate(${l1x}px, ${ly}px)`, clipPath: clipAt(l1x, ly) });
+    }
+    // cursor: comes in, clicks adjust (beat 17), presses the knob (18), drags (19-20), lets go (21) and leaves
+    const k0x = C - TRW / 2 + 34;
+    const pA = trkN(t, [[0, [1600, 1560]], [B(15.6), [C + 0.5 * 124 + 4, TR.y + 14], 0.6, 1], [B(17.15), [k0x + 8, TR.y + 10], 0.45, 1]]);
+    const lock = smooth(B(17.8), B(18.05), t);
+    let px = lerp(pA[0], kn.kx + 8, lock), py = lerp(pA[1], TR.y + 10, lock);
+    if (t > B(20.9)) { const e = spring(t - B(21.2), 0.7, 1); px = lerp(kn.kx + 8, 1700, e); py = lerp(TR.y + 10, 1640, e); }
+    const press = Math.max(pulse(t, B(17) - 0.04), clamp(spring(t - B(18), 0.12, 1) - spring(t - B(20.9), 0.12, 1)));
+    return { c, cur: { x: px, y: py, press } };
+  };
+}
+
+// ---------------------------------- STAGE (beats 22-47): lock screen, phone + Mac, the quiz, and the ORDER shape ----------------------------------
+const STAGE = section('stage', (t) => t >= T_SBEG && t < T_SEND);
+{
+  const worldBG = el('div', 'world', STAGE.root);
+  const gl = screenCanvas(STAGE.root), gctx = gl.getContext('2d');
+  const worldFG = el('div', 'world', STAGE.root);
+  const PH = { x: 100, y: 340, w: 364, h: 760, bez: 12, r: 66 }; // phone body (world)
+  const SC = { x: PH.x + PH.bez, y: PH.y + PH.bez, w: PH.w - 2 * PH.bez, h: PH.h - 2 * PH.bez, r: PH.r - PH.bez };
+  const MW = { x: 512, y: 380, w: 830, h: 680, r: 20 }, CT = { x: MW.x, y: MW.y + 97, w: MW.w, h: MW.h - 97 }; // Mac window, its page area
+  const LSZ = 1.85, LSC = [SC.x + SC.w / 2, SC.y + SC.h / 2], IS = { x: SC.x + SC.w / 2, y: SC.y + 27 };
+  // ---- phone
+  const body = el('div', 'abs', worldBG, { background: INK, display: 'none' });
+  const screen = el('div', 'abs', worldBG, { overflow: 'hidden', background: '#111', display: 'none' });
+  const wall = el('img', 'abs', screen, { width: '100%', height: '100%', objectFit: 'cover' });
+  // legibility scrim: like iOS, the wallpaper darkens behind the clock and the Live Activity; the glass samples it too
+  const SCRIM = [[0, 0.36], [0.2, 0.24], [0.36, 0.06], [0.46, 0], [0.7, 0], [1, 0.24]];
+  const scrimAt = (v) => { v = clamp(v); for (let i = 1; i < SCRIM.length; i++) if (v <= SCRIM[i][0]) return lerp(SCRIM[i - 1][1], SCRIM[i][1], (v - SCRIM[i - 1][0]) / (SCRIM[i][0] - SCRIM[i - 1][0])); return SCRIM[SCRIM.length - 1][1]; };
+  el('div', 'abs', screen, { width: '100%', height: '100%', background: `linear-gradient(to bottom, ${SCRIM.map(([v, a]) => `rgba(0,0,0,${a}) ${v * 100}%`).join(', ')})` });
+  // ---- Mac window (Safari)
+  const win = el('div', 'abs', worldBG, { background: '#FBFBFA', overflow: 'hidden', display: 'none' });
+  const dotB = '<span style="width:9px;height:9px;border-radius:50%;background:#3B6BF6;flex:none"></span>';
+  const spark = (col) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M19 15l.8 1.9 1.9.8-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z"/></svg>`;
+  const tabLab = (x, html, col, id) => `<div ${id ? `id="${id}" ` : ''}style="position:absolute;left:${x}px;top:0;width:400px;height:32px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:580;color:${col}">${html}</div>`;
+  const urlL = (id, txt, y) => `<div id="${id}" style="position:absolute;left:0;top:0;width:330px;height:30px;display:flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:540;color:#3A3A3C;transform:translateY(${y}px)">${dotB}${txt}</div>`;
+  const ANS = ['Stores the knowledge base', 'Applies rules to facts', 'Collects data from users', 'Draws the user interface'];
+  const badge = (L, bgc, col) => `<span style="width:32px;height:32px;border-radius:50%;background:${bgc};color:${col};display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:680;flex:none">${L}</span>`;
+  const ansText = (i, col, bgc, bcol) => `<div style="position:absolute;left:14px;top:0;height:58px;display:flex;align-items:center;gap:14px;font-size:18px;font-weight:560;color:${col}">${badge('ABCD'[i], bgc, bcol)}${ANS[i]}</div>`;
+  const ansRow = (i) => `<div class="ans" style="position:absolute;left:44px;top:0;width:742px;height:58px;border-radius:18px;background:#fff;box-shadow:inset 0 0 0 1px rgba(0,0,0,.07);overflow:hidden;display:none">
+      ${i === 1 ? '<div id="fill" style="position:absolute;left:0;top:0;height:58px;width:0;background:#1E9E57"></div>' : ''}${ansText(i, INK, '#EFEDE9', INK)}
+      ${i === 1 ? `<div id="ansWh" style="position:absolute;left:0;top:0;width:742px;height:58px;clip-path:inset(0 100% 0 0)">${ansText(1, '#fff', 'rgba(255,255,255,.2)', '#fff')}</div><div style="position:absolute;right:18px;top:0;height:58px;overflow:hidden"><div id="okL" style="height:58px;display:flex;align-items:center;gap:8px;color:#fff;font-size:15px;font-weight:640;transform:translateY(58px)">Correct<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div></div>` : ''}</div>`;
+  const seg = (col) => [10, 20, 30].map((n, j) => `<div style="position:absolute;left:${4 + 72 * j}px;top:4px;width:70px;height:36px;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:620;color:${col}">${n}</div>`).join('');
+  const ml = (top, h, inner) => `<div style="position:absolute;left:136px;top:${top}px;height:${h}px;width:580px;overflow:hidden"><div class="mi" style="transform:translateY(${h}px)">${inner}</div></div>`;
+  win.innerHTML = `
+  <div style="position:absolute;left:0;top:0;width:830px;height:96px;background:#EEEDEA;border-bottom:1px solid rgba(0,0,0,.08)"></div>
+  <div style="position:absolute;left:20px;top:20px;display:flex;gap:9px"><i style="width:13px;height:13px;border-radius:50%;background:#FF5F57"></i><i style="width:13px;height:13px;border-radius:50%;background:#FEBC2E"></i><i style="width:13px;height:13px;border-radius:50%;background:#28C840"></i></div>
+  <div style="position:absolute;left:250px;width:330px;top:13px;height:30px;border-radius:9px;background:#E2E1DE;overflow:hidden">${urlL('url0', 'echo · Today', 0)}${urlL('url1', 'echo · AI tutor', 30)}</div>
+  <div style="position:absolute;left:12px;top:56px;width:806px;height:32px">
+    <div id="selPill" style="position:absolute;left:0;top:0;width:400px;height:32px;border-radius:8px;background:#FBFBFA;box-shadow:0 1px 2px rgba(0,0,0,.08)"></div>
+    <div id="tabHi" style="position:absolute;left:406px;top:0;width:400px;height:32px;border-radius:8px;background:${INK};transform:scale(0)"></div>
+    ${tabLab(0, `${dotB}Today`, '#6B6B70')}${tabLab(0, `${dotB}Today`, '#1C1C1E', 'labTD')}${tabLab(406, `${spark('#6B6B70')}AI tutor`, '#6B6B70')}${tabLab(406, `${spark('#1C1C1E')}AI tutor`, '#1C1C1E', 'labAD')}${tabLab(406, `${spark('#fff')}AI tutor`, '#fff', 'labAW')}
+  </div>
+  <div style="position:absolute;left:0;top:97px;width:830px;height:583px;overflow:hidden;background:#F6F5F2">
+    <div id="pgToday" style="position:absolute;left:0;top:0;width:830px;height:583px">
+      <div style="position:absolute;left:44px;top:34px;font-size:15px;font-weight:540;color:#8A8A8F;letter-spacing:.06em">TUESDAY 1 DECEMBER</div>
+      <div style="position:absolute;left:44px;top:58px;font-size:38px;font-weight:680;letter-spacing:-0.025em;color:${INK}">Good afternoon</div>
+      <div style="position:absolute;left:44px;top:128px;display:flex;gap:10px">${['Mo 30', 'Tu 1', 'We 2', 'Th 3', 'Fr 4', 'Sa 5', 'Su 6'].map((d, i) => `<div style="width:60px;height:62px;border-radius:16px;${i === 1 ? `background:${INK};color:#fff` : `background:#fff;color:${INK};box-shadow:inset 0 0 0 1px rgba(0,0,0,.07)`};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px"><span style="font-size:12px;font-weight:540;opacity:.6">${d.split(' ')[0]}</span><span style="font-size:19px;font-weight:660">${d.split(' ')[1]}</span></div>`).join('')}</div>
+      <div style="position:absolute;left:44px;top:216px;width:430px;height:190px;border-radius:26px;background:${INK};color:#fff">
+        <div style="position:absolute;left:26px;top:24px;font-size:13px;font-weight:600;letter-spacing:.08em;opacity:.55">UP NEXT · 17:00</div>
+        <div style="position:absolute;left:26px;top:50px;font-size:27px;font-weight:660;letter-spacing:-0.02em">CSM 497</div>
+        <div style="position:absolute;left:26px;top:84px;font-size:18px;font-weight:520;opacity:.8">Expert Systems · SCB-SF7</div>
+        <div style="position:absolute;left:26px;right:26px;bottom:28px;height:7px;border-radius:4px;background:rgba(255,255,255,.22)"><div style="width:64%;height:100%;border-radius:4px;background:#fff"></div></div>
+      </div>
+      <div style="position:absolute;left:494px;top:216px;width:282px;height:190px;border-radius:26px;background:#fff;box-shadow:inset 0 0 0 1px rgba(0,0,0,.07)">
+        <div style="position:absolute;left:24px;top:24px;font-size:13px;font-weight:600;letter-spacing:.08em;color:#8A8A8F">NOTICE BOARD</div>
+        <div style="position:absolute;right:20px;top:20px;padding:3px 10px;border-radius:10px;background:${INK};color:#fff;font-size:12px;font-weight:640">2 new</div>
+        <div style="position:absolute;left:24px;top:56px;right:20px;font-size:18px;font-weight:640;color:${INK}">Robotics club</div>
+        <div style="position:absolute;left:24px;top:82px;right:20px;font-size:14px;font-weight:480;color:#6B6B70;line-height:1.35">Passion for robotics? Sign-ups close Friday.</div>
+        <div style="position:absolute;left:24px;top:136px;font-size:13px;font-weight:540;color:#8A8A8F">12 Nov · General</div>
+      </div>
+    </div>
+    <div id="pgAI" style="position:absolute;left:0;top:0;width:830px;height:760px;transform:translateX(830px)">
+      <div style="position:absolute;left:44px;top:24px;font-size:34px;font-weight:680;letter-spacing:-0.02em;color:${INK}">AI tutor</div>
+      <div>${[3, 2, 1, 0].map(ansRow).join('')}</div>
+      <div id="card" style="position:absolute;left:44px;top:104px;width:742px;height:170px;border-radius:26px;background:#fff;box-shadow:inset 0 0 0 1px rgba(0,0,0,.07);overflow:hidden;display:none">
+        <div id="heroC" style="position:absolute;left:0;top:0;width:742px;height:170px">
+          ${ml(24, 40, `<div style="font-size:30px;font-weight:680;letter-spacing:-0.02em;color:${INK};line-height:40px">Lecture 7</div>`)}
+          ${ml(66, 24, '<div style="font-size:16px;font-weight:520;color:#6B6B70;line-height:24px">Expert Systems · 24 pages</div>')}
+          ${ml(104, 36, `<div style="display:flex;gap:8px">${['Summary', 'Quiz me', 'Flashcards'].map((s) => `<span style="height:34px;padding:0 14px;border-radius:17px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);display:flex;align-items:center;font-size:14px;font-weight:580;color:${INK}">${s}</span>`).join('')}</div>`)}
+        </div>
+        <div id="quizC" style="position:absolute;left:0;top:0;width:742px;height:170px">
+          <div style="position:absolute;left:32px;top:28px;font-size:13px;font-weight:600;letter-spacing:.08em;color:#8A8A8F">QUESTION 1 OF 20</div>
+          <div style="position:absolute;left:32px;top:52px;font-size:30px;font-weight:680;letter-spacing:-0.02em;color:${INK};line-height:40px;white-space:nowrap">What does an inference engine do?</div>
+          <div style="position:absolute;left:32px;top:102px;font-size:15px;font-weight:520;color:#8A8A8F">Expert Systems · Lecture 7</div>
+        </div>
+      </div>
+      <div style="position:absolute;left:44px;top:552px;width:742px;height:44px">
+        <div style="position:absolute;left:0;top:0;height:44px;display:flex;align-items:center;font-size:17px;font-weight:580;color:${INK}">Questions per round</div>
+        <div style="position:absolute;right:0;top:0;width:222px;height:44px;border-radius:22px;background:#EBE9E5">
+          ${seg('#6B6B70')}<div id="segPill" style="position:absolute;left:4px;top:4px;width:70px;height:36px;border-radius:18px;background:${INK}"></div>
+          <div id="segWh" style="position:absolute;left:0;top:0;width:222px;height:44px">${seg('#fff')}</div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+  const q = (id) => win.querySelector(`#${id}`);
+  const W_ = { url0: q('url0'), url1: q('url1'), selPill: q('selPill'), tabHi: q('tabHi'), labTD: q('labTD'), labAD: q('labAD'), labAW: q('labAW'), pgToday: q('pgToday'), pgAI: q('pgAI'), card: q('card'), heroC: q('heroC'), quizC: q('quizC'), fill: q('fill'), ansWh: q('ansWh'), okL: q('okL'), segPill: q('segPill'), segWh: q('segWh') };
+  const ansEl = [...win.querySelectorAll('.ans')].reverse(), heroMi = [...q('heroC').querySelectorAll('.mi')];
+  // ---- island goo (blur + alpha threshold, source composited atop): the island, and the blob that becomes the window's blind
+  const goo = sv('svg', { width: 1, height: 1, style: 'position:absolute;left:0;top:0;overflow:visible' }, worldFG);
+  goo.innerHTML = `<defs><filter id="goo" filterUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="7" result="b"/><feColorMatrix in="b" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10" result="g"/><feComposite in="SourceGraphic" in2="g" operator="atop"/></filter></defs><g filter="url(#goo)"><rect id="isl" fill="${INK}"/><rect id="blob" fill="${INK}"/></g>`;
+  const isl = goo.querySelector('#isl'), blobR = goo.querySelector('#blob');
+  const rect = (e, x, y, w, h, r) => { const ok = w > 0.3 && h > 0.3; e.setAttribute('x', x); e.setAttribute('y', y); e.setAttribute('width', ok ? w : 0); e.setAttribute('height', ok ? h : 0); e.setAttribute('rx', Math.max(0, Math.min(r, w / 2, h / 2))); };
+  // ---- lock screen text
+  const status = el('div', 'abs', worldFG, { color: '#fff', display: 'flex', gap: '6px', alignItems: 'center', transformOrigin: '50% 50%' });
+  status.innerHTML = '<svg width="18" height="11" viewBox="0 0 18 11"><rect x="0" y="7" width="3" height="4" rx="1" fill="#fff"/><rect x="5" y="5" width="3" height="6" rx="1" fill="#fff"/><rect x="10" y="2.5" width="3" height="8.5" rx="1" fill="#fff"/><rect x="15" y="0" width="3" height="11" rx="1" fill="#fff"/></svg><svg width="22" height="11" viewBox="0 0 22 11"><rect x=".5" y=".5" width="18" height="10" rx="3" fill="none" stroke="#fff" opacity=".5"/><rect x="2" y="2" width="12" height="7" rx="1.6" fill="#fff"/><rect x="19.6" y="3.6" width="1.6" height="3.8" rx=".8" fill="#fff" opacity=".5"/></svg>';
+  const dateM = el('div', 'abs', worldFG, { overflow: 'hidden' }); box(dateM, SC.x, SC.y + 70, SC.w, 30);
+  const date = el('div', 'abs', dateM, { color: '#fff', fontWeight: 640, fontSize: '17px', lineHeight: '30px', width: `${SC.w}px`, textAlign: 'center', letterSpacing: '0.01em', textShadow: '0 1px 12px rgba(0,0,0,.34), 0 0 2px rgba(0,0,0,.2)' });
+  date.textContent = 'Tuesday 1 December';
+  const la = el('div', 'abs', worldFG, { color: '#fff', fontFamily: 'Geist', overflow: 'hidden', display: 'none' });
+  la.innerHTML = `<div class="lr" style="position:absolute;left:18px;top:16px;display:flex;align-items:center;gap:8px"><span style="width:11px;height:11px;border-radius:50%;background:#3B6BF6;box-shadow:0 0 0 2px rgba(255,255,255,.25)"></span><span style="font-weight:640;font-size:16px">Expert Systems</span></div>
+    <div class="lr" style="position:absolute;left:18px;top:42px;font-weight:520;font-size:13.5px;opacity:.75">CSM 497 · SCB-SF7</div>
+    <div class="lr" style="position:absolute;right:18px;top:13px;font-weight:680;font-size:22px;letter-spacing:-0.02em;font-variant-numeric:tabular-nums">in 10 min</div>
+    <div style="position:absolute;left:18px;top:72px;height:6px;width:0;border-radius:3px;background:rgba(255,255,255,.28);overflow:hidden" id="laT"><div style="width:64%;height:100%;border-radius:3px;background:#fff"></div></div>`;
+  const laRows = [...la.querySelectorAll('.lr')], laT = la.querySelector('#laT');
+  // ---- the PDF: the "Lecture 7.pdf" chip in the Live Activity, then the dragged card, then the hero's thumbnail.
+  // One shape throughout; its content is pinned top-left and clipped, so the chip row becomes the card's title row.
+  const pdf = el('div', 'abs', worldFG, { background: '#fff', overflow: 'hidden', transformOrigin: '50% 50%', display: 'none' });
+  pdf.innerHTML = `<div style="position:absolute;left:11px;top:7px;display:flex;align-items:center;gap:7px;white-space:nowrap"><svg width="12" height="15" viewBox="0 0 12 15"><path d="M1.6 .8h5.6l4 4v8.6a.8.8 0 0 1-.8.8H1.6a.8.8 0 0 1-.8-.8V1.6a.8.8 0 0 1 .8-.8z" fill="none" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/><path d="M7.2 .8v4h4" fill="none" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/></svg><span style="font-size:13.5px;font-weight:640;color:${INK};letter-spacing:-0.01em">Lecture 7.pdf</span></div>
+    <div style="position:absolute;left:12px;top:38px;font-size:11px;font-weight:540;color:#8A8A8F">Expert Systems</div>
+    ${[0, 1, 2, 3, 4, 5].map((i) => `<div style="position:absolute;left:12px;top:${62 + i * 14}px;width:${[118, 104, 124, 90, 112, 76][i]}px;height:6px;border-radius:3px;background:#E6E4E0"></div>`).join('')}
+    <div style="position:absolute;left:12px;top:164px;padding:2px 8px;border-radius:6px;background:${INK};color:#fff;font-size:10px;font-weight:700;letter-spacing:.06em">PDF</div>`;
+  // ---- the nav button that becomes "Start round", then the one black ORDER shape, then the flood
+  const nb = el('div', 'abs', worldFG, { background: INK, overflow: 'hidden', display: 'none' });
+  const chk = (w, sw, id) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><path ${id ? `id="${id}" ` : ''}d="M4.5 12.5l5 5L19.5 7" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${id ? 1 : 0}"/></svg>`;
+  const flame = (w) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="#fff"><path d="M12.6 2.2c.4 3.1 2.2 4.6 3.7 6.3 1.4 1.6 2.4 3.4 2.4 5.8A6.7 6.7 0 0 1 12 21a6.7 6.7 0 0 1-6.7-6.7c0-2.4 1.1-4.3 2.6-5.6.2 1.7 1 2.9 2.2 3.5-.3-3.9.6-7.2 2.5-10z"/></svg>`;
+  nb.innerHTML = `<div id="nbC" style="position:absolute;left:0;top:0;width:0;height:0">
+    <div id="nbArrow" style="position:absolute;left:-12px;top:-12px;width:24px;height:24px"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg></div>
+    <div class="lay" style="position:absolute;left:-200px;top:-15px;width:400px;height:30px;text-align:center;color:#fff;font-size:20px;font-weight:640;line-height:30px">Start round</div>
+    <div class="lay" style="position:absolute;left:-200px;top:-26px;width:400px;height:52px;display:flex;align-items:center;justify-content:center;gap:12px;color:#fff;font-size:40px;font-weight:700;letter-spacing:-0.02em">Ready${chk(40, 2.8, 'chk')}</div>
+    <div class="lay" style="position:absolute;left:-280px;top:-58px;width:560px;height:116px;color:#fff">
+      <div style="position:absolute;left:0;top:10px;font-size:22px;font-weight:600;opacity:.7">Learning</div>
+      <div id="pct" style="position:absolute;right:0;top:0;font-size:44px;font-weight:700;letter-spacing:-0.02em;font-variant-numeric:tabular-nums">0%</div>
+      <div id="barT" style="position:absolute;left:0;top:90px;height:12px;width:0;border-radius:6px;background:rgba(255,255,255,.22);overflow:hidden"><div id="barF" style="height:12px;width:0;border-radius:6px;background:#fff"></div></div>
+    </div>
+    <div class="lay" style="position:absolute;left:-380px;top:-78px;width:760px;height:156px;color:#fff">
+      <div style="position:absolute;left:24px;top:0;display:flex;align-items:center;gap:10px;font-size:24px;font-weight:650">${flame(26)}7-day streak</div>
+      <div id="trail" style="position:absolute;left:44px;top:84px;height:4px;width:0;border-radius:2px;background:#fff"></div>
+      ${[0, 1, 2, 3, 4, 5, 6].map((j) => `<div style="position:absolute;left:${35 + 112 * j}px;top:77px;width:18px;height:18px;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(255,255,255,.3)"><div class="dotF" style="width:18px;height:18px;border-radius:50%;background:#fff;transform:scale(0)"></div></div><div style="position:absolute;left:${24 + 112 * j}px;top:110px;width:40px;text-align:center;font-size:14px;font-weight:560;opacity:.6">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'][j]}</div>`).join('')}
+      <div id="flameI" style="position:absolute;left:28px;top:44px;width:32px;height:32px">${flame(32)}</div>
+    </div>
+    <div class="lay" style="position:absolute;left:-160px;top:-92px;width:320px;height:184px;color:#fff;text-align:center;transform-origin:50% 50%">
+      <div style="font-family:Archivo;font-weight:800;font-stretch:125%;font-size:112px;line-height:124px;letter-spacing:-0.02em">#1</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:8px;font-size:24px;font-weight:620;line-height:44px">in class${chk(22, 3)}</div>
+    </div>
+  </div>`;
+  const N_ = { c: nb.querySelector('#nbC'), arrow: nb.querySelector('#nbArrow'), lay: [...nb.querySelectorAll('.lay')], chk: nb.querySelector('#chk'), pct: nb.querySelector('#pct'), barT: nb.querySelector('#barT'), barF: nb.querySelector('#barF'), trail: nb.querySelector('#trail'), dots: [...nb.querySelectorAll('.dotF')], flame: nb.querySelector('#flameI') };
+  let sdfClock;
+  STAGE.init = async () => {
+    wall.src = PHOTOS.P3; A.P3 = await loadImg(PHOTOS.P3); A.pxP3 = pixelsOf(A.P3);
+    sdfClock = textSDF('16:50', '640 220px Geist', '-6px');
+  };
+  const camS = (t) => cam(t, [[T_SBEG, LSC[0], LSC[1], LSZ], [B(28), PH.x + PH.w / 2, PH.y + PH.h / 2, 1.42, 0.6], [B(30.8), 721, 720, 1.04, 0.8], [B(36.6), 927, 770, 1.5, 0.75], [B(40.7), 927, 880, 1.45, 0.7], [B(41.8), 927, 1010, 1.3, 0.6], [B(43), 927, 1010, 1.24, 0.7], [B(44), 927, 1010, 1.29, 0.7], [B(45), 927, 1010, 1.2, 0.7], [B(46), 927, 1010, 1.32, 0.7]]);
+  // P3 opens inside the orb (beat 22), floods past the corners (23), then contracts into the phone screen
+  const discAt = (tt) => { const o = orbF(tt), c0 = camS(tt), op = spring(tt - B(22), 0.34, 0.8), fl = spring(tt - B(22.6), 0.6, 1), rs = lerp(Math.max(0, o.r - 8) * op, 1250, fl); return [(o.x - C) / c0.z + c0.cx, (o.y - C) / c0.z + c0.cy, 2 * rs / c0.z, 2 * rs / c0.z, rs / c0.z]; };
+  const T_CON = B(23.3);
+  const screenGeom = (t) => { if (t < T_CON) return discAt(t); const s0 = discAt(T_CON), k = spring(t - T_CON, 0.36, 0.9), g = [LSC[0], LSC[1], SC.w, SC.h, SC.r]; return s0.map((v, i) => lerp(v, g[i], k)); };
+  // the home bar stretches into the Live Activity (26), grows for the chip (27), closes up after the chip lifts (33.5)
+  const laGeom = (t) => { const hp = Math.max(0, spring(t - B(24.3), 0.3, 0.62)); const v = trkN(t, [[0, [IS.x, 1077.5, 132, 7]], [B(26), [IS.x, 1060, SC.w - 28, 104], 0.42, 0.7], [B(27), [IS.x, 1060, SC.w - 28, 140], 0.4, 0.8], [B(33.5), [IS.x, 1060, SC.w - 28, 104], 0.42, 0.78]]); const w = v[2] * hp, h = v[3] * hp; return { cx: v[0], w, h, top: v[1] - h, x: v[0] - w / 2, r: Math.min(h / 2, 36) }; };
+  const chipAt = (t) => { const L = laGeom(t); return { x: L.x + 16, y: L.top + 96, w: 130, h: 30 }; };
+  const scrF = (t) => 40 * spring(t - B(37), 0.5, 1) + 70 * spring(t - B(41), 0.5, 1);
+  const pushF = (t) => spring(t - B(35), 0.45, 0.9);
+  const rise = (t, tin, tout = 1e9, h = 1) => (1 - spring(t - tin, 0.42, 0.82)) * h - spring(t - tout, 0.36, 1) * h; // a line rising out of / into its mask
+  const insetClip = (l, tp, r, b, rad = 0) => `inset(${Math.max(0, tp).toFixed(2)}px ${Math.max(0, r).toFixed(2)}px ${Math.max(0, b).toFixed(2)}px ${Math.max(0, l).toFixed(2)}px round ${rad.toFixed(2)}px)`;
+  STAGE.update = (t) => {
+    const c = camS(t);
+    worldBG.style.transform = worldFG.style.transform = worldCSS(c);
+    gctx.clearRect(0, 0, W, H);
+    // ---- the screen (orb disc -> flood -> lock screen)
+    const sgm = screenGeom(t), scrR = { x: sgm[0] - sgm[2] / 2, y: sgm[1] - sgm[3] / 2, w: sgm[2], h: sgm[3] };
+    screen.style.display = sgm[2] > 0.5 ? '' : 'none';
+    box(screen, scrR.x, scrR.y, scrR.w, scrR.h); screen.style.borderRadius = `${sgm[4]}px`;
+    // ---- the bezel grows out of the screen edge (28)
+    const kb = spring(t - B(28), 0.42, 0.8);
+    body.style.display = kb > 0.002 ? '' : 'none';
+    if (kb > 0.002) { const e = PH.bez * kb; box(body, SC.x - e, SC.y - e, SC.w + 2 * e, SC.h + 2 * e); css(body, { borderRadius: `${SC.r + e}px`, boxShadow: `0 ${50 * kb}px ${90 * kb}px ${-20 * kb}px rgba(30,24,16,.35), inset 0 0 0 ${1.5 * kb}px #2C2C30` }); }
+    // ---- island (pops on 24), stretches like liquid (29), pinches off (30), flies right into the window (31), rolls up as a blind (32)
+    const ip = Math.max(0, spring(t - B(23.9), 0.3, 0.62));
+    rect(isl, IS.x - 54 * ip, IS.y - 16 * ip, 108 * ip, 32 * ip, 16 * ip);
+    const bl = trkN(t, [[B(29), [IS.x + 38, IS.y, 0, 0, 0]], [B(29), [IS.x + 76, IS.y, 54, 32, 16], 0.42, 0.68], [B(30), [IS.x + 150, IS.y + 4, 40, 40, 20], 0.32, 0.72], [B(31), [MW.x + MW.w / 2, MW.y + MW.h / 2, MW.w, MW.h, 15], 0.5, 0.84]]);
+    let [bx, by, bw, bh, br] = bl;
+    if (t < B(29)) bw = bh = 0;
+    const roll = spring(t - B(32), 0.42, 0.95), btop = by - bh / 2, bh2 = bh * (1 - roll);
+    rect(blobR, bx - bw / 2, btop, bw, bh2, br);
+    // the window sits just inside the blob until the blind rolls up; its shadow grows with it
+    const won = t >= B(30.6);
+    win.style.display = won ? '' : 'none';
+    if (won) {
+      const ins = 2 * (1 - smooth(B(31.5), B(31.95), t)), wx = t < B(32) ? bx - bw / 2 + ins : MW.x, wy = t < B(32) ? btop + ins : MW.y, ww = t < B(32) ? bw - 2 * ins : MW.w, wh = t < B(32) ? bh - 2 * ins : MW.h, sz = clamp(ww / MW.w);
+      box(win, wx, wy, ww, wh); css(win, { borderRadius: `${Math.min(Math.max(MW.r, br), ww / 2, wh / 2)}px`, boxShadow: `0 ${60 * sz}px ${110 * sz}px ${-30 * sz}px rgba(30,24,16,.38), 0 0 0 1px rgba(0,0,0,${0.09 * sz})` });
+    }
+    // ---- lock screen
+    const sp = Math.max(0, spring(t - B(24), 0.3, 0.62));
+    status.style.display = sp > 0.002 ? 'flex' : 'none';
+    css(status, { transform: `translate(${SC.x + SC.w - 84}px, ${SC.y + 22}px) scale(${sp})` });
+    date.style.transform = `translateY(${rise(t, B(25), 1e9, 30)}px)`;
+    const wp0 = photoSampler(A.pxP3, scrR, c), dim = (y) => 1 - scrimAt(((y - C) / c.z + c.cy - scrR.y) / scrR.h);
+    const wp = { sample: (x, y, ch) => wp0.sample(x, y, ch) * dim(y), blur: (x, y, ch) => wp0.blur(x, y, ch) * dim(y) };
+    if (t >= B(24)) { // glass clock digits rise out of a mask line (24)
+      const fs = 102, s = fs / 220, ox = SC.x + SC.w / 2 - sdfClock.advance * s / 2, base = SC.y + 196 + rise(t, B(24), 1e9, 110);
+      const mask = toScreen(c, 0, SC.y + 196 + 16)[1], [gx0, gy0] = toScreen(c, ox, base), zz = c.z * s;
+      const clock = { sdf: (x, y) => Math.max(texSDF(sdfClock, (x - gx0) / zz + sdfClock.ox, (y - gy0) / zz + sdfClock.oy) * zz, y - mask), bbox: [gx0 - sdfClock.ox * zz, gy0 - sdfClock.oy * zz, gx0 + (sdfClock.w - sdfClock.ox) * zz, Math.min(mask + 2, gy0 + (sdfClock.h - sdfClock.oy) * zz)] };
+      drawGlass(gctx, clock, wp, { refract: 9 * c.z, bevel: 7 * c.z, rim: 1.3, rimWidth: 1.6 * c.z, edge: 0.5, tint: [255, 255, 255, 0.2], frost: 0.35, shadow: { dy: 4 * c.z, blur: 16 * c.z, alpha: 0.3 } });
+    }
+    const L = laGeom(t);
+    if (L.w > 0.5 && L.h > 0.5) { const [lx, ly] = toScreen(c, L.cx, L.top + L.h / 2); drawGlass(gctx, rrShape(lx, ly, L.w * c.z, L.h * c.z, L.r * c.z), wp, { refract: 12 * c.z, bevel: 14 * c.z, frost: 0.6, tint: [20, 20, 22, 0.32], rim: 0.7, shadow: { dy: 6 * c.z, blur: 18 * c.z, alpha: 0.14 } }); }
+    la.style.display = t >= B(26.8) ? '' : 'none';
+    box(la, L.x, L.top, L.w, L.h); la.style.borderRadius = `${L.r}px`;
+    laRows.forEach((e, i) => { e.style.transform = `translateY(${rise(t, B(27) + 0.05 * i, 1e9, 150)}px)`; });
+    laT.style.width = `${(L.w - 36) * spring(t - B(27.15), 0.5, 1)}px`; // the countdown bar draws across
+    // ---- the PDF
+    const CH0 = chipAt(Math.min(t, B(33))), chipPop = Math.max(0, spring(t - B(27.2), 0.3, 0.6));
+    const lift = spring(t - B(33), 0.3, 0.62), u = clamp(trk(t, [[0, 0], [B(33.6), 1, 0.62, 0.9]]));
+    const g0 = [CH0.x + CH0.w - 24, CH0.y + CH0.h / 2 + 3], g1 = [MW.x + 770, MW.y + 70];
+    const gx = lerp(g0[0], g1[0], u), gy = lerp(g0[1], g1[1], u) - Math.sin(u * Math.PI) * 120;
+    const pw = lerp(CH0.w, 150, lift), ph = lerp(CH0.h, 196, lift);
+    let pcx = gx + lerp(CH0.x + CH0.w / 2 - g0[0], -22, lift), pcy = gy + lerp(CH0.y + CH0.h / 2 - g0[1], -78, lift);
+    let prot = -6 * Math.sin(u * Math.PI), psc = chipPop * (1 - 0.2 * smooth(0.7, 1, u));
+    const scr = scrF(t), push = pushF(t), mq = spring(t - B(37), 0.45, 0.86), mq2 = spring(t - B(37.15), 0.45, 0.86);
+    const pg = (x, y) => [CT.x + x + 830 * (1 - push), CT.y + y - scr]; // AI tutor page -> world
+    const dq = spring(t - B(36), 0.42, 0.85); // drop: the card lands in the page as the hero's thumbnail
+    if (dq > 0) { const [tx, ty] = pg(110.5, 188.75 - 190 * mq); pcx = lerp(pcx, tx, dq); pcy = lerp(pcy, ty, dq); psc = lerp(psc, 0.62, dq); prot = lerp(prot, 0, dq); }
+    const elev = lift * (1 - dq);
+    let pclip = 'none';
+    if (t >= B(36.9)) { const top = Math.max(CT.y + 104 - scr, CT.y), ly = (top - pcy) / psc + ph / 2; pclip = insetClip(0, clamp(ly, 0, ph), 0, 0); }
+    pdf.style.display = chipPop > 0.002 ? '' : 'none';
+    css(pdf, { width: `${pw}px`, height: `${ph}px`, borderRadius: `${lerp(15, 14, lift)}px`, clipPath: pclip, boxShadow: `0 ${lerp(1, 24, elev)}px ${lerp(3, 46, elev)}px ${lerp(0, -10, elev)}px rgba(20,16,10,.30), 0 0 0 1px rgba(0,0,0,.06)`, transform: `translate(${pcx - pw / 2}px, ${pcy - ph / 2}px) rotate(${prot}deg) scale(${psc})` });
+    // ---- Safari: tabs, URL and the page push (35)
+    const k = Math.max(0, spring(t - B(34.25), 0.3, 0.6) - spring(t - B(35), 0.25, 1)), kc = Math.min(1, k), selX = 406 * push;
+    W_.tabHi.style.transform = `scale(${k})`;
+    W_.labAW.style.clipPath = insetClip(200 - 200 * kc, 16 - 16 * kc, 200 - 200 * kc, 16 - 16 * kc, 8 * kc);
+    W_.selPill.style.left = `${selX}px`;
+    W_.labTD.style.clipPath = insetClip(selX, 0, 400 - Math.min(400, selX + 400), 0, 8);
+    W_.labAD.style.clipPath = insetClip(Math.max(0, selX - 406), 0, 400 - Math.min(400, selX - 6), 0, 8);
+    W_.url0.style.transform = `translateY(${-30 * push}px)`; W_.url1.style.transform = `translateY(${30 * (1 - push)}px)`;
+    W_.pgToday.style.transform = `translateX(${-830 * push}px)`; W_.pgAI.style.transform = `translate(${830 * (1 - push)}px, ${-scr}px)`;
+    // ---- the hero grows out from behind the thumbnail (36), then morphs into the quiz card while the page scrolls (37)
+    const hq = spring(t - B(36.1), 0.45, 0.8);
+    W_.card.style.display = t >= B(36.1) ? '' : 'none';
+    const cx0 = lerp(64, 44, hq), cy0 = lerp(127.75, 104, hq), cw0 = lerp(93, 742, hq), ch0 = lerp(122, 170, hq) - 10 * mq;
+    box(W_.card, cx0, cy0, cw0, ch0); W_.card.style.borderRadius = `${lerp(8.7, 26, hq)}px`;
+    W_.heroC.style.transform = `translate(${44 - cx0}px, ${104 - cy0 - 190 * mq}px)`;
+    W_.quizC.style.transform = `translate(${44 - cx0}px, ${104 - cy0 + 190 * (1 - mq2)}px)`;
+    heroMi.forEach((e, i) => { e.style.transform = `translateY(${rise(t, B(36.3) + 0.06 * i, 1e9, 44)}px)`; });
+    // answers A-D slide out from behind the card's edge (38); B paints green (39)
+    ansEl.forEach((e, i) => { const aq = spring(t - (B(38) + 0.07 * i), 0.42, 0.8); e.style.display = t >= B(38) ? '' : 'none'; e.style.top = `${lerp(206, 276 + 66 * i, aq)}px`; });
+    const fq = spring(t - B(39), 0.36, 1);
+    W_.fill.style.width = `${742 * fq}px`; W_.ansWh.style.clipPath = insetClip(0, 0, 742 - 742 * fq, 0);
+    W_.okL.style.transform = `translateY(${rise(t, B(39.3), 1e9, 58)}px)`;
+    // questions per round: the pill slides to 20 (40)
+    const segX = 4 + 72 * spring(t - B(40), 0.36, 0.82);
+    W_.segPill.style.left = `${segX}px`; W_.segWh.style.clipPath = insetClip(segX, 4, 222 - segX - 70, 4, 18);
+    // ---- the nav button flies down into "Start round" (41); the click makes it the ORDER shape (42-46), which floods (47)
+    const hdr = pg(765, 47), slot = pg(415, 643), fl = spring(t - B(41), 0.5, 0.8);
+    const nx = lerp(hdr[0], slot[0], fl), ny = lerp(hdr[1], slot[1], fl);
+    const fl42 = spring(B(42) - B(41), 0.5, 0.8), base42 = [lerp(46, 742, fl42), lerp(46, 62, fl42), lerp(23, 31, fl42)];
+    let [nw, nh, nr] = [lerp(46, 742, fl), lerp(46, 62, fl), lerp(23, 31, fl)];
+    if (t >= B(42)) [nw, nh, nr] = trkN(t, [[B(42), base42], [B(42), [520, 132, 66], 0.42, 0.72], [B(43), [660, 200, 50], 0.42, 0.78], [B(45), [880, 220, 56], 0.42, 0.78], [B(46), [400, 400, 200], 0.42, 0.8], [B(47), [1900, 1900, 950], 0.6, 1]]);
+    nb.style.display = t >= B(34) ? '' : 'none';
+    box(nb, nx - nw / 2, ny - nh / 2, nw, nh); nb.style.borderRadius = `${Math.min(nr, nw / 2, nh / 2)}px`;
+    nb.style.clipPath = t < B(42) ? insetClip(CT.x - (nx - nw / 2), CT.y - (ny - nh / 2), nx + nw / 2 - (CT.x + CT.w), ny + nh / 2 - (CT.y + CT.h), Math.min(nr, nw / 2, nh / 2)) : 'none';
+    css(N_.c, { left: `${nw / 2}px`, top: `${nh / 2}px` });
+    N_.arrow.style.transform = `scale(${Math.max(0, 1 - spring(t - B(41), 0.22, 1))})`;
+    const LAY = [[B(41.2), B(42)], [B(42.1), B(43)], [B(43.1), B(45)], [B(45.1), B(46)], [B(46.1), 1e9]];
+    N_.lay.forEach((e, i) => { const y = rise(t, LAY[i][0], LAY[i][1], nh * 0.5 + 100); e.style.transform = i === 4 ? `translateY(${y}px) scale(${1 - smoother(clamp((t - B(46.7)) / 0.22))})` : `translateY(${y}px)`; });
+    N_.chk.setAttribute('stroke-dashoffset', 1 - smoother(clamp((t - B(42.25)) / 0.25)));
+    const lp = clamp(spring(t - B(44), 0.5, 1));
+    N_.pct.textContent = `${Math.round(100 * lp)}%`;
+    N_.barT.style.width = `${560 * spring(t - B(43.2), 0.45, 1)}px`; N_.barF.style.width = `${560 * lp}px`;
+    const fp = clamp((t - B(45.2)) / 0.45); // the flame runs the week at a steady pace
+    N_.trail.style.width = `${672 * fp}px`; N_.flame.style.left = `${28 + 672 * fp}px`;
+    N_.dots.forEach((e, j) => { e.style.transform = `scale(${Math.max(0, spring(t - (B(45.2) + 0.45 * j / 6), 0.25, 0.6))})`; });
+    // ---- cursor: long-press (33), drag (34), drop (36), scroll (37), click B (39), click 20 (40), click Start round (42)
+    let cx, cy;
+    if (t < B(33)) { const pa = trkN(t, [[0, [1650, 1600]], [B(31.4), g0, 0.55, 1]]), lk = smooth(B(32.1), B(32.4), t); cx = lerp(pa[0], g0[0], lk); cy = lerp(pa[1], g0[1], lk); }
+    else if (t < B(36)) { cx = gx; cy = gy; }
+    else { const p = trkN(t, [[B(36), [gx, gy]], [B(36.3), [CT.x + 600, CT.y + 230], 0.55, 1], [B(38.4), pg(44 + 470, 276 + 66 + 30), 0.5, 1], [B(39.5), pg(44 + 742 - 222 + 76 + 46, 552 + 24), 0.45, 1], [B(40.8), pg(415 + 150, 643 + 8), 0.6, 1], [B(42.4), [1760, 1720], 0.6, 1]]); cx = p[0]; cy = p[1]; }
+    const press = Math.max(clamp(spring(t - B(32.4), 0.12, 1) - spring(t - B(36), 0.12, 1)), pulse(t, B(39) - 0.04), pulse(t, B(40) - 0.04), pulse(t, B(42) - 0.04));
+    return { c, cur: { x: cx, y: cy, press, ring: clamp((t - B(32.4)) / 0.3), ringScale: 1 - spring(t - B(33), 0.22, 1) } };
+  };
+}
+
+// ---------------------------------- WALL (beats 47-52) ----------------------------------
+const WALL = section('wall', (t) => t >= T_SEND && t < T_RET);
+{
+  const cv = screenCanvas(WALL.root), x = cv.getContext('2d', { willReadFrequently: true });
+  const vid = el('video', '', null); vid.muted = true; vid.playsInline = true; vid.preload = 'auto';
+  const frameC = new OffscreenCanvas(W, H), fx = frameC.getContext('2d', { willReadFrequently: true });
+  let p10;
+  WALL.init = async () => {
+    const blob = await (await fetch(WALL_VIDEO)).blob(); vid.src = URL.createObjectURL(blob);
+    await new Promise((r) => { vid.onloadeddata = r; vid.load(); });
+    p10 = await loadImg(PHOTOS.P10);
+  };
+  async function seekVideo(v) {
+    v = clamp(v, 0, vid.duration - 0.02);
+    if (Math.abs(vid.currentTime - v) < 1e-4 && vid.readyState >= 2) return;
+    await new Promise((r) => { vid.addEventListener('seeked', r, { once: true }); vid.currentTime = v; });
+  }
+  const FR = { cx: C, cy: 704, w: 540, h: 690, mold: 20, mat: 42 }; // framed print (the wall uses screen space)
+  const ox = FR.cx - FR.w / 2, oy = FR.cy - FR.h / 2, mx = ox + FR.mold, my = oy + FR.mold, mw = FR.w - 2 * FR.mold, mh = FR.h - 2 * FR.mold;
+  const ix = mx + FR.mat, iy = my + FR.mat, iw = mw - 2 * FR.mat, ih = mh - 2 * FR.mat;
+  const WIN = { x: ix, y: iy, w: iw, h: ih }, CBIG = { x: ix + iw / 2 - 760, y: iy + ih / 2 - 780, w: 1520, h: 1560 }, FBIG = { x: ix + iw / 2 - 810, y: iy + ih / 2 - 825, w: 1620, h: 1650 };
+  WALL.update = async (t) => {
+    const cur = t >= B(51.6) ? returnCursor(t) : { hidden: true }, c = { cx: C, cy: C, z: 1 };
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    if (t < B(49)) { x.fillStyle = INK; x.fillRect(0, 0, W, H); return { c, cur }; } // the black holds (48)
+    await seekVideo(2.2 + (t - B(49)));
+    const vs = W / vid.videoWidth, vh = vid.videoHeight * vs, vy = -(vh - H); // cover the square, bottom-aligned: the dense leaf shadows cross the frame
+    x.drawImage(vid, 0, vy, W, vh);
+    const wallPx = x.getImageData(0, 0, W, H), wd = wallPx.data;
+    // the wall's own light: its bright level (96th percentile) and the colour of that light on white paint
+    let base = 0; { const hist = new Uint32Array(256); for (let i = 0; i < wd.length; i += 16) hist[Math.round(0.2126 * wd[i] + 0.7152 * wd[i + 1] + 0.0722 * wd[i + 2])]++; let acc = 0; const n = wd.length / 16; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > n * 0.04) { base = v; break; } } }
+    const lit = [0, 0, 0]; let nl = 0;
+    for (let i = 0; i < wd.length; i += 16) { const l = 0.2126 * wd[i] + 0.7152 * wd[i + 1] + 0.0722 * wd[i + 2]; if (Math.abs(l - base) < 4) { lit[0] += wd[i]; lit[1] += wd[i + 1]; lit[2] += wd[i + 2]; nl++; } }
+    const paper = (k, add = 0) => `rgb(${lit.map((v) => clamp((nl ? v / nl : 245) * k + add, 0, 255).toFixed(1)).join(',')})`;
+    // framed print. The light comes from the upper left, like the leaf shadows, so the frame casts down and to the right.
+    fx.clearRect(0, 0, W, H);
+    fx.save(); fx.fillStyle = '#111';
+    fx.shadowColor = 'rgba(26,20,12,0.24)'; fx.shadowBlur = 80; fx.shadowOffsetX = 22; fx.shadowOffsetY = 40; fx.fillRect(ox, oy, FR.w, FR.h); // ambient
+    fx.shadowColor = 'rgba(22,16,9,0.40)'; fx.shadowBlur = 16; fx.shadowOffsetX = 9; fx.shadowOffsetY = 14; fx.fillRect(ox, oy, FR.w, FR.h); // cast
+    fx.shadowColor = 'rgba(12,9,5,0.55)'; fx.shadowBlur = 4; fx.shadowOffsetX = 2; fx.shadowOffsetY = 3; fx.fillRect(ox, oy, FR.w, FR.h); // contact
+    fx.restore();
+    const mgd = fx.createLinearGradient(ox, oy, ox + FR.w, oy + FR.h); mgd.addColorStop(0, '#2E2E30'); mgd.addColorStop(0.45, '#161617'); mgd.addColorStop(1, '#0B0B0C');
+    fx.fillStyle = mgd; fx.fillRect(ox, oy, FR.w, FR.h);
+    fx.fillStyle = 'rgba(255,255,255,0.16)'; fx.fillRect(ox, oy, FR.w, 1.5); fx.fillRect(ox, oy, 1.5, FR.h);
+    fx.fillStyle = 'rgba(255,255,255,0.12)'; fx.fillRect(mx - 1.5, my + mh, mw + 3, 1.5); fx.fillRect(mx + mw, my - 1.5, 1.5, mh + 3);
+    fx.fillStyle = paper(1.02, 2); fx.fillRect(mx, my, mw, mh); // mat: the same paper white as the lit wall
+    let g = fx.createLinearGradient(0, my, 0, my + 14); g.addColorStop(0, 'rgba(30,22,12,0.20)'); g.addColorStop(1, 'rgba(30,22,12,0)'); fx.fillStyle = g; fx.fillRect(mx, my, mw, 14);
+    g = fx.createLinearGradient(mx, 0, mx + 10, 0); g.addColorStop(0, 'rgba(30,22,12,0.14)'); g.addColorStop(1, 'rgba(30,22,12,0)'); fx.fillStyle = g; fx.fillRect(mx, my, 10, mh);
+    const bv = 4; // bevelled window: the top and left faces turn away from the light, the bottom and right faces catch it
+    fx.fillStyle = paper(0.84); fx.beginPath(); fx.moveTo(ix - bv, iy - bv); fx.lineTo(ix + iw + bv, iy - bv); fx.lineTo(ix + iw, iy); fx.lineTo(ix, iy); fx.lineTo(ix, iy + ih); fx.lineTo(ix - bv, iy + ih + bv); fx.closePath(); fx.fill();
+    fx.fillStyle = paper(1.04, 4); fx.beginPath(); fx.moveTo(ix + iw + bv, iy - bv); fx.lineTo(ix + iw + bv, iy + ih + bv); fx.lineTo(ix - bv, iy + ih + bv); fx.lineTo(ix, iy + ih); fx.lineTo(ix + iw, iy + ih); fx.lineTo(ix + iw, iy); fx.closePath(); fx.fill();
+    const fit = coverFit(p10.naturalWidth, p10.naturalHeight, WIN);
+    fx.save(); fx.beginPath(); fx.rect(ix, iy, iw, ih); fx.clip();
+    fx.drawImage(p10, fit.ox, fit.oy, p10.naturalWidth * fit.s, p10.naturalHeight * fit.s);
+    // the same iris opens onto the print (50) and closes again (51). The blades are the window minus the hexagonal
+    // aperture, so a closed iris is solid black with no seams; the aperture edges catch the light and the seams draw out.
+    const o = Math.max(0, trk(t, [[0, 0], [B(50), 1.3, 0.3, 0.62], [B(51), 0, 0.36, 0.72]]));
+    const R = Math.hypot(iw, ih) / 2 + 2, a = o * 1.16 * R, rot = -Math.PI / 2 + (1 - Math.min(1, o)) * Math.PI / 5, P = irisPaths(R, a, rot);
+    fx.translate(ix + iw / 2, iy + ih / 2);
+    const hex = new Path2D(); hex.rect(-iw / 2 - 2, -ih / 2 - 2, iw + 4, ih + 4);
+    if (a > 0.01) { for (let i = 0; i < 6; i++) { const th = rot + i * Math.PI / 3; i ? hex.lineTo(a * Math.cos(th), a * Math.sin(th)) : hex.moveTo(a * Math.cos(th), a * Math.sin(th)); } hex.closePath(); }
+    fx.save(); fx.shadowColor = 'rgba(0,0,0,0.5)'; fx.shadowBlur = 9; fx.fillStyle = INK; fx.fill(hex, 'evenodd'); fx.restore();
+    fx.fillStyle = INK; fx.fill(hex, 'evenodd');
+    fx.strokeStyle = 'rgba(255,255,255,0.32)'; fx.lineWidth = 1.1;
+    for (const b of P) { const e = b.edge, k = Math.min(1, o); fx.beginPath(); fx.moveTo(e[0][0], e[0][1]); fx.lineTo(e[1][0], e[1][1]); if (e.length === 3) fx.lineTo(lerp(e[1][0], e[2][0], k), lerp(e[1][1], e[2][1], k)); fx.stroke(); }
+    fx.restore();
+    // the bevel shades the print along its top and left edges
+    g = fx.createLinearGradient(0, iy, 0, iy + 14); g.addColorStop(0, 'rgba(0,0,0,0.24)'); g.addColorStop(1, 'rgba(0,0,0,0)'); fx.fillStyle = g; fx.fillRect(ix, iy, iw, 14);
+    g = fx.createLinearGradient(ix, 0, ix + 10, 0); g.addColorStop(0, 'rgba(0,0,0,0.16)'); g.addColorStop(1, 'rgba(0,0,0,0)'); fx.fillStyle = g; fx.fillRect(ix, iy, 10, ih);
+    // plant shadows from the footage fall across the frame and its shadow: multiply by the wall's own light
+    const bx0 = Math.floor(ox - 100), by0 = Math.floor(oy - 100), bw = Math.ceil(FR.w + 240), bh = Math.ceil(FR.h + 260);
+    const fr = fx.getImageData(bx0, by0, bw, bh), fd = fr.data;
+    for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) {
+      const p = (j * bw + i) * 4, al = fd[p + 3]; if (!al) continue;
+      const qq = ((by0 + j) * W + bx0 + i) * 4, lum = 0.2126 * wd[qq] + 0.7152 * wd[qq + 1] + 0.0722 * wd[qq + 2];
+      const m = Math.pow(clamp(lum / base, 0.3, 1), 1.8); // the frame sits closer to the leaves: its shadows read deeper than the wall's
+      fd[p] *= m; fd[p + 1] *= m; fd[p + 2] *= m;
+    }
+    fx.putImageData(fr, bx0, by0);
+    x.drawImage(frameC, 0, 0);
+    // the black: contracts from full frame into the print's window (49); the window's black floods out again (52)
+    const q1 = smoother(clamp((t - B(49)) / 0.42)), q2 = spring(t - B(51.5), 0.6, 1);
+    const lr = (A_, B_, k) => ({ x: lerp(A_.x, B_.x, k), y: lerp(A_.y, B_.y, k), w: lerp(A_.w, B_.w, k), h: lerp(A_.h, B_.h, k) });
+    const r = t >= B(51.5) ? lr(WIN, FBIG, q2) : q1 < 1 ? lr(CBIG, WIN, q1) : null;
+    if (r) { x.fillStyle = INK; x.fillRect(r.x, r.y, r.w, r.h); }
+    return { c, cur };
+  };
+}
+
+// =====================================================================================
+let current = null;
+window.seek = async (t) => {
+  let list = sections.filter((s) => s.active(t)); if (!list.length) list = [sections[sections.length - 1]];
+  for (const s of sections) s.root.style.display = list.includes(s) ? 'block' : 'none';
+  let r = null;
+  for (const s of list) { const q = s.update ? await s.update(t) : null; if (q) r = q; } // later sections draw on top and drive the cursor
+  drawCursor(r?.c || { cx: C, cy: C, z: 1 }, r?.cur);
+  current = list.map((s) => s.name).join('+');
+  await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+};
+window.currentSection = () => current;
+(async () => {
+  await document.fonts.load('800 100px Archivo'); await document.fonts.load('600 100px Geist'); await document.fonts.ready;
+  for (const s of sections) if (s.init) await s.init();
+  await Promise.all([...document.images].map((i) => (i.src ? i.decode().catch(() => {}) : null)));
+  window.filmReady = true;
+  console.log('[film] ready');
+})();
+</script></body></html>

@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import { useLogoRefresh } from '../components/common/LogoRefresh';
 import {
   View,
   Text,
@@ -7,7 +8,7 @@ import {
   StyleSheet,
   StatusBar,
   Alert,
-  ActivityIndicator,
+  Image,
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,6 +26,8 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { ChatItemData } from './(tabs)/chat';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
+import { DefaultPersonAvatar } from '../components/common/DefaultPersonAvatar';
+import { HeaderButton } from '../components/common/HeaderButton';
 
 const formatTime = (dateStr: string) => {
   if (!dateStr) return '';
@@ -64,7 +67,8 @@ async function fetchArchivedChatsData(userId: string): Promise<ChatItemData[]> {
       .from('chat_participants')
       .select('conversation_id, user_id, profiles(full_name, avatar_url)')
       .in('conversation_id', conversationIds)
-      .neq('user_id', userId),
+      .neq('user_id', userId)
+      .limit(Math.max(conversationIds.length * 2, 20)),
   ]);
 
   const latestMsgMap: Record<string, { content: string; created_at: string }> = {};
@@ -102,8 +106,8 @@ async function fetchArchivedChatsData(userId: string): Promise<ChatItemData[]> {
         unread: 0,
         isGroup: conv.is_group,
         initials: initials,
-        bgColor: conv.color_bg || '#dbeafe',
-        textColor: conv.color_text || '#1d4ed8',
+        bgColor: conv.color_bg || '#e5e5e5',
+        textColor: conv.color_text || '#171717',
         avatarUrl: conv.is_group ? null : (otherProf?.avatar_url || null),
         isPinned: p.is_pinned,
         isArchived: p.is_archived,
@@ -134,6 +138,7 @@ export default function ArchivedChatsScreen() {
     enabled: !!user?.id,
     staleTime: 1000 * 60 * 3,
   });
+  const refresh = useLogoRefresh(refreshing);
 
   const onRefresh = useCallback(() => {
     refetch();
@@ -179,13 +184,13 @@ export default function ArchivedChatsScreen() {
 
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
+        <HeaderButton accessibilityLabel="Go back"
           style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
           <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
+        </HeaderButton>
 
         <View style={styles.headerCenter}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>Archived Chats</Text>
@@ -197,10 +202,13 @@ export default function ArchivedChatsScreen() {
         <View style={{ width: 38 }} />
       </View>
 
+      <View style={{ flex: 1 }}>
       <ScrollView
+        onScroll={refresh.onScroll}
+        scrollEventThrottle={16}
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#2563eb" />}
+        refreshControl={<RefreshControl {...refresh.refreshProps} refreshing={refreshing} onRefresh={onRefresh} />}
       >
         <View style={styles.content}>
           {archivedList.length === 0 ? (
@@ -217,8 +225,15 @@ export default function ArchivedChatsScreen() {
                 key={chat.id ? `${chat.id}-${idx}` : `archived-${idx}`}
                 style={[styles.chatCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
               >
-                <View style={[styles.avatarWrap, { backgroundColor: isDarkMode ? chat.textColor + '30' : chat.bgColor }]}>
-                  <Text style={[styles.avatarText, { color: chat.textColor }]}>{chat.initials}</Text>
+                <View style={styles.avatarWrap}>
+                  {chat.avatarUrl ? (
+                    <Image
+                      source={{ uri: chat.avatarUrl }}
+                      style={{ width: 46, height: 46, borderRadius: 23 }}
+                    />
+                  ) : (
+                    <DefaultPersonAvatar size={46} isDarkMode={isDarkMode} />
+                  )}
                 </View>
 
                 <View style={styles.chatDetails}>
@@ -234,20 +249,20 @@ export default function ArchivedChatsScreen() {
                 </View>
 
                 <View style={styles.actionRow}>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.actionBtn, { backgroundColor: colors.inputBg }]}
                     onPress={(e) => handleUnarchive(chat.id, chat.name, getAnchorFromEvent(e))}
                     activeOpacity={0.8}
                   >
-                    <ArchiveRestore size={18} color="#2563eb" />
+                    <ArchiveRestore size={18} color={colors.primary} />
                   </TouchableOpacity>
 
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete"
                     style={[styles.actionBtn, { backgroundColor: colors.inputBg }]}
                     onPress={(e) => handleDelete(chat.id, chat.name, getAnchorFromEvent(e))}
                     activeOpacity={0.8}
                   >
-                    <Trash2 size={18} color="#ef4444" />
+                    <Trash2 size={18} color="#e0605a" />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -255,6 +270,8 @@ export default function ArchivedChatsScreen() {
           )}
         </View>
       </ScrollView>
+        {refresh.indicator}
+      </View>
 
       <GlassActionModal
         visible={!!pendingAction}
@@ -281,7 +298,7 @@ export default function ArchivedChatsScreen() {
                     pendingAction.mode === 'unarchive' ? (
                       <ArchiveRestore size={19} color={colors.text} />
                     ) : (
-                      <Trash2 size={19} color="#ef4444" />
+                      <Trash2 size={19} color="#e0605a" />
                     ),
                   onPress: executePendingAction,
                 },
@@ -314,7 +331,7 @@ const styles = StyleSheet.create({
   backBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

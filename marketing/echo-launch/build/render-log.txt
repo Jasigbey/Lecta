@@ -1,0 +1,47 @@
+9 of 9 chunks to render on 4 workers
+[c2] [page log] [film] ready
+[c0] [page log] [film] ready
+[c3] [page log] [film] ready
+[c0] frame 0/180  1 s
+[c2] frame 0/180  7 s
+[c1] [page log] [film] ready
+[c3] frame 0/180  7 s
+[c1] frame 0/180  4 s
+[c0] frame 60/180  76 s
+[c1] frame 60/180  219 s
+[c0] frame 120/180  257 s
+[c2] frame 60/180  508 s
+[c0] done (9.2 min)
+[c4] [page log] [film] ready
+[c4] frame 0/180  5 s
+[c1] frame 120/180  562 s
+[c3] frame 60/180  640 s
+[c4] frame 60/180  372 s
+[c3] frame 120/180  1264 s
+[c1] done (22.0 min)
+[c5] [page log] [film] ready
+[c5] frame 0/180  6 s
+[c4] frame 120/180  801 s
+[c2] frame 120/180  1360 s
+[c5] frame 60/180  249 s
+[c4] done (28.4 min)
+[c6] [page log] [film] ready
+[c6] frame 0/180  3 s
+[c3] done (28.9 min)
+[c5] frame 120/180  380 s
+[c7] [page log] [film] ready
+[c7] frame 0/180  2 s
+[c2] done (30.1 min)
+[c6] frame 60/180  113 s
+[c7] frame 60/180  92 s
+[c8] [page log] [film] ready
+[c8] frame 0/180  2 s
+[c6] frame 120/180  187 s
+[c7] frame 120/180  190 s
+[c5] done (32.3 min)
+[c8] frame 60/180  140 s
+[c6] done (33.3 min)
+[c7] done (33.3 min)
+[c8] frame 120/180  304 s
+[c8] done (36.2 min)
+wrote build\echo-launch.mp4 in 36.2 min

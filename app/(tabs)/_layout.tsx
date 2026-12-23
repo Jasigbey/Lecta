@@ -1,6 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Tabs, router, usePathname } from 'expo-router';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react-native';
@@ -17,6 +23,7 @@ import {
 } from '../../lib/chat-data';
 import { Nav3DIcon } from '../../components/navigation/Nav3DIcon';
 import { LiquidGlassTabBar } from '../../components/navigation/LiquidGlassTabBar';
+import { HelixDotsLoader } from '../../components/common/HelixDotsLoader';
 
 export default function TabsLayout() {
   const { colors, isDarkMode } = useTheme();
@@ -118,6 +125,25 @@ export default function TabsLayout() {
 
   const bottomOffset = Math.max(insets.bottom, 12);
 
+  // Entry transition loader shown after login / accessing the main tab pages
+  const [showEntryLoader, setShowEntryLoader] = useState(true);
+  const entryOpacity = useSharedValue(1);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      entryOpacity.value = withTiming(0, { duration: 340 }, (finished) => {
+        if (finished) {
+          runOnJS(setShowEntryLoader)(false);
+        }
+      });
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [entryOpacity]);
+
+  const entryOverlayAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: entryOpacity.value,
+  }));
+
   return (
     <View style={{ flex: 1 }}>
       <Tabs
@@ -129,14 +155,15 @@ export default function TabsLayout() {
         <Tabs.Screen
           name="dashboard"
           options={{
-            title: 'Dashboard',
+            title: 'Home',
             tabBarIcon: ({ focused, color }) => (
               <Nav3DIcon
-                name="dashboard"
+                name="home"
                 focused={focused}
                 color={color}
                 isDarkMode={isDarkMode}
                 primaryColor={colors.primary}
+                activeIconColor={colors.onPrimary}
               />
             ),
           }}
@@ -153,6 +180,7 @@ export default function TabsLayout() {
                 color={color}
                 isDarkMode={isDarkMode}
                 primaryColor={colors.primary}
+                activeIconColor={colors.onPrimary}
               />
             ),
           }}
@@ -169,6 +197,7 @@ export default function TabsLayout() {
                 color={color}
                 isDarkMode={isDarkMode}
                 primaryColor={colors.primary}
+                activeIconColor={colors.onPrimary}
               />
             ),
           }}
@@ -186,6 +215,7 @@ export default function TabsLayout() {
                 color={color}
                 isDarkMode={isDarkMode}
                 primaryColor={colors.primary}
+                activeIconColor={colors.onPrimary}
               />
             ),
           }}
@@ -202,6 +232,7 @@ export default function TabsLayout() {
                 color={color}
                 isDarkMode={isDarkMode}
                 primaryColor={colors.primary}
+                activeIconColor={colors.onPrimary}
               />
             ),
           }}
@@ -210,7 +241,7 @@ export default function TabsLayout() {
 
       {/* Liquid Glass Floating AI Button accessible on tab pages except Settings (only when joined class) */}
       {!isSettingsPage && hasJoinedClass && (
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[
             styles.floatingAiBtn,
             {
@@ -224,9 +255,29 @@ export default function TabsLayout() {
         >
           <View style={styles.floatingAiSpecular} />
           <View style={styles.floatingAiInner}>
-            <Sparkles size={22} color={'#ffffff'} />
+            <Sparkles size={22} color={colors.onPrimary} />
           </View>
         </TouchableOpacity>
+      )}
+
+      {/* Post-login / Main Pages Entry Transition */}
+      {showEntryLoader && (
+        <Animated.View
+          pointerEvents="auto"
+          style={[
+            styles.entryLoaderOverlay,
+            { backgroundColor: colors.background },
+            entryOverlayAnimatedStyle,
+          ]}
+        >
+          <HelixDotsLoader
+            size="lg"
+            color={colors.primary}
+            secondaryColor={colors.accent}
+            label="Preparing your workspace..."
+            labelColor={colors.textSecondary}
+          />
+        </Animated.View>
       )}
     </View>
   );
@@ -240,14 +291,14 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
     borderTopColor: 'rgba(255, 255, 255, 0.55)',
     borderBottomColor: 'rgba(0, 0, 0, 0.25)',
     borderColor: 'rgba(255, 255, 255, 0.28)',
-    shadowColor: '#2563eb',
+    shadowColor: '#171717',
     shadowOpacity: 0.45,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 8 },
@@ -269,5 +320,15 @@ const styles = StyleSheet.create({
     borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  entryLoaderOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 9999,
   },
 });

@@ -11,34 +11,47 @@ import {
   TouchableOpacity,
   Switch,
   Share,
-  TextInput,
-  Modal,
-  KeyboardAvoidingView,
-  Platform,
-  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   LogOut,
   ChevronRight,
-  Trash2,
-  X,
-  CheckCircle2,
+  Bell,
+  Moon,
+  UserRound,
+  Lock,
+  Shield,
+  LifeBuoy,
+  Info,
+  Compass,
   GraduationCap,
+  HardDrive,
+  Archive,
   Share2,
-  KeyRound,
-  Sparkles,
+  Trophy,
+  Flame,
+  Zap,
 } from 'lucide-react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { useTheme } from '../../context/ThemeContext';
+import { useTheme, softCardStyle } from '../../context/ThemeContext';
+import { SettingsRow } from '../../components/settings/SettingsUI';
+import { useTour } from '../../context/TourContext';
+import { ClassAccessModal } from '../../components/common/ClassAccessModal';
+import Constants from 'expo-constants';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
-import { IosSquircleIcon } from '../../components/common/IosSquircleIcon';
-import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../../components/common/GlassActionModal';
-import { validateCohortAccessCode, applyCohortAccessCode, CohortInfo } from '../../lib/access-codes';
+import { ThemeToggleSwitch } from '../../components/common/ThemeToggleSwitch';
+import { PopoverAnchor, getAnchorFromEvent } from '../../components/common/GlassActionModal';
+import { ConfirmSheet } from '../../components/common/ConfirmSheet';
+import { DefaultPersonAvatar } from '../../components/common/DefaultPersonAvatar';
 
 import { safeStorage } from '../../lib/storage';
 import { cancelAllScheduledNotifications } from '../../lib/notifications';
+import { log } from '../../lib/logger';
+
+import { PressableScale } from '../../components/common/PressableScale';
+const APP_NAME = Constants.expoConfig?.name ?? 'Echo';
+const APP_VERSION = Constants.expoConfig?.version ?? '1.0.0';
 
 async function fetchUserProfile(userId: string) {
   const { data, error } = await supabase
@@ -54,105 +67,10 @@ export default function SettingsScreen() {
   const queryClient = useQueryClient();
   const [notifications, setNotifications] = useState(true);
   const { isDarkMode, toggleDarkMode, colors } = useTheme();
-  const { user, logout, role } = useAuth();
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [confirmMode, setConfirmMode] = useState<'signout' | 'delete' | null>(null);
+  const { start: startTour } = useTour();
+  const { user, logout } = useAuth();
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [confirmAnchor, setConfirmAnchor] = useState<PopoverAnchor | null>(null);
-  const [accountDeletedOpen, setAccountDeletedOpen] = useState(false);
-
-  // Class Access Code state
-  const [changeCodeModalVisible, setChangeCodeModalVisible] = useState(false);
-  const [newCodeInput, setNewCodeInput] = useState('');
-  const [newCodeLoading, setNewCodeLoading] = useState(false);
-  const [newCodeError, setNewCodeError] = useState<string | null>(null);
-  const [newCodeSuccess, setNewCodeSuccess] = useState(false);
-  const [matchedCohort, setMatchedCohort] = useState<CohortInfo | null>(null);
-
-  const handleShareClassCode = async () => {
-    const code =
-      (user?.user_metadata?.cohort_code as string) ||
-      (profile?.department?.includes('Law')
-        ? 'LAW-300'
-        : profile?.department?.includes('Eng')
-        ? 'ENG-200'
-        : profile?.department?.includes('Med')
-        ? 'MED-400'
-        : profile?.department?.includes('Computing') || profile?.department?.includes('Computer')
-        ? 'CS-300'
-        : 'LECTA-2026');
-    const prog = profile?.department || 'Classroom';
-    try {
-      await Share.share({
-        message: `Join our ${prog} classroom on Lecta! Download the app and enter class access code "${code}" to sync your timetable and course notices.`,
-        title: `Join ${prog} on Lecta`,
-      });
-    } catch (err) {
-      console.error('Error sharing code:', err);
-    }
-  };
-
-  const handleNewCodeChange = async (val: string) => {
-    const normalized = val.toUpperCase().replace(/\s+/g, '-');
-    setNewCodeInput(normalized);
-    setNewCodeError(null);
-
-    if (normalized.length >= 3) {
-      const res = await validateCohortAccessCode(normalized);
-      if (res.valid && res.cohort) {
-        setMatchedCohort(res.cohort);
-      } else {
-        setMatchedCohort(null);
-      }
-    } else {
-      setMatchedCohort(null);
-    }
-  };
-
-  const handleApplyNewCode = async () => {
-    if (!newCodeInput.trim()) {
-      setNewCodeError('Please enter a valid class code.');
-      return;
-    }
-
-    setNewCodeLoading(true);
-    setNewCodeError(null);
-
-    const res = await validateCohortAccessCode(newCodeInput);
-    if (!res.valid || !res.cohort) {
-      setNewCodeLoading(false);
-      setNewCodeError(res.error || 'Invalid code.');
-      return;
-    }
-
-    if (user?.id) {
-      const applyRes = await applyCohortAccessCode(user.id, res.cohort);
-      if (!applyRes.success) {
-        setNewCodeLoading(false);
-        setNewCodeError(applyRes.error || 'Failed to update cohort.');
-        return;
-      }
-      queryClient.invalidateQueries({ queryKey: ['profile', user.id] });
-      queryClient.invalidateQueries({ queryKey: ['timetable'] });
-      queryClient.invalidateQueries({ queryKey: ['calendarEvents'] });
-      queryClient.invalidateQueries({ queryKey: ['recentFiles'] });
-      queryClient.invalidateQueries({ queryKey: ['announcementsPreview'] });
-      queryClient.invalidateQueries({ queryKey: ['upcomingEvents'] });
-      queryClient.invalidateQueries({ queryKey: ['courseMaterials'] });
-    }
-
-    setNewCodeSuccess(true);
-    setNewCodeLoading(false);
-
-    setTimeout(() => {
-      setChangeCodeModalVisible(false);
-    }, 1500);
-  };
-
-  const finishAccountDeletion = async () => {
-    setAccountDeletedOpen(false);
-    await logout();
-    router.replace('/login');
-  };
 
   const notifKey = `@lecta_notifications_enabled_${user?.id || 'guest'}`;
 
@@ -171,7 +89,7 @@ export default function SettingsScreen() {
         setNotifications(stored === 'true');
       }
     } catch (e) {
-      console.error('Error reading notifications preference:', e);
+      log.error('Error reading notifications preference:', e);
     }
   }, [notifKey]);
 
@@ -183,7 +101,7 @@ export default function SettingsScreen() {
         await cancelAllScheduledNotifications();
       }
     } catch (e) {
-      console.error('Error saving notifications preference:', e);
+      log.error('Error saving notifications preference:', e);
     }
   };
 
@@ -199,59 +117,16 @@ export default function SettingsScreen() {
 
   const handleSignOut = (anchor?: PopoverAnchor | null) => {
     setConfirmAnchor(anchor ?? null);
-    setConfirmMode('signout');
+    setConfirmSignOut(true);
   };
 
   const executeSignOut = async () => {
+    setConfirmSignOut(false);
     await logout();
-    router.replace('/login');
-  };
-
-  const handleDeleteAccount = (anchor?: PopoverAnchor | null) => {
-    if (!user) return;
-    setConfirmAnchor(anchor ?? null);
-    setConfirmMode('delete');
-  };
-
-  const executeDeleteAccount = async () => {
-    if (!user) return;
-    try {
-      setIsDeleting(true);
-
-      // 1. Invoke Edge Function to permanently erase auth user & public records (Apple 5.1.1(v) compliance)
-      let deletedRemotely = false;
-      try {
-        const { data: edgeData, error: edgeError } = await supabase.functions.invoke('delete-account');
-        if (!edgeError && edgeData?.success) {
-          deletedRemotely = true;
-        }
-      } catch (_) {}
-
-      if (!deletedRemotely) {
-        // Fallback: delete user records from Supabase public tables
-        await supabase.from('notifications').delete().eq('user_id', user.id);
-        await supabase.from('chat_participants').delete().eq('user_id', user.id);
-        await supabase.from('feedback').delete().eq('user_id', user.id);
-        await supabase.from('profiles').delete().eq('id', user.id);
-      }
-
-      // 2. Clear local storage keys for this user
-      await safeStorage.removeItem(`@lecta_privacy_settings_${user.id}`);
-      await safeStorage.removeItem(`@lecta_notifications_enabled_${user.id}`);
-      await safeStorage.removeItem(`@lecta_read_notifications_${user.id}`);
-      await safeStorage.removeItem(`@lecta_deleted_notifications_${user.id}`);
-      await safeStorage.removeItem(`@lecta_push_token_${user.id}`);
-
-      // 3. Clear scheduled notifications
-      await cancelAllScheduledNotifications();
-
-      setIsDeleting(false);
-      setAccountDeletedOpen(true);
-    } catch (err: any) {
-      setIsDeleting(false);
-      console.error('Delete account error:', err);
-      Alert.alert('Error', err.message || 'Could not delete account. Please try again.');
-    }
+    queryClient.clear();
+    setTimeout(() => {
+      router.replace('/login');
+    }, 50);
   };
 
   const getInitials = (name: string) => {
@@ -259,615 +134,294 @@ export default function SettingsScreen() {
     return name.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase();
   };
 
-  return (
-    <SafeAreaView style={[styles.container, isDarkMode && styles.darkContainer]} edges={['top']}>
-      <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        <View style={styles.content}>
-          {/* Header */}
-          <Text style={[styles.headerTitle, isDarkMode && styles.darkText]}>Settings</Text>
+  const softCard = softCardStyle(colors, isDarkMode);
+  const [classModalVisible, setClassModalVisible] = useState(false);
+  const cohortCode: string | undefined = user?.user_metadata?.cohort_code;
 
-          {/* User Profile Card */}
-          <TouchableOpacity
-            style={[styles.profileCard, isDarkMode && styles.darkCard]}
-            activeOpacity={0.85}
-            onPress={() => router.push('/profile')}
-          >
-            <View style={styles.avatarWrap}>
+  const handleInvite = () => {
+    Share.share({
+      message: `I'm using ${APP_NAME} for my timetable, class notices and study files. Ask our Course Rep for the class code and join us!`,
+    }).catch(() => {});
+  };
+  const displayName = profile?.full_name || user?.user_metadata?.full_name || 'Echo User';
+  const firstName = String(displayName).split(' ')[0];
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle={colors.statusBar} />
+
+      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+        <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
+          <View style={styles.content}>
+            {/* Large title + bell */}
+            <View style={styles.titleRow}>
+              <Text style={[styles.headerTitle, { color: colors.text }]}>Settings</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Notifications"
+                onPress={() => router.push('/notifications')}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Bell size={26} color={colors.text} strokeWidth={1.6} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Profile row */}
+            <TouchableOpacity
+              accessibilityRole="button"
+              style={[styles.profileRow, { borderBottomColor: colors.divider }]}
+              activeOpacity={0.7}
+              onPress={() => router.push('/profile')}
+            >
               {profile?.avatar_url ? (
                 <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
               ) : (
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{getInitials(profile?.full_name || user?.user_metadata?.full_name)}</Text>
-                </View>
+                <DefaultPersonAvatar size={62} isDarkMode={isDarkMode} />
               )}
-            </View>
-            <View style={styles.profileInfo}>
-              <Text style={[styles.profileName, isDarkMode && styles.darkText]}>
-                {profile?.full_name || user?.user_metadata?.full_name || 'Lecta User'}
-              </Text>
-              <Text style={[styles.profileEmail, isDarkMode && styles.darkSubtext]}>
-                {profile?.email || user?.email || '—'}
-              </Text>
-              <Text style={styles.profileRole}>
-                {profile?.department ? `${profile.department} • ${profile.year_level || ''}` : 'Student Profile'}
-              </Text>
-            </View>
-            <ChevronRight size={20} color={isDarkMode ? '#64748b' : '#94a3b8'} />
-          </TouchableOpacity>
-
-          {/* Section: Preferences */}
-          <Text style={styles.sectionHeading}>PREFERENCES</Text>
-          <View style={[styles.cardGroup, isDarkMode && styles.darkCard]}>
-            <View style={styles.settingRow}>
-              <IosSquircleIcon name="bell" color="#FF3B30" />
-              <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Notifications</Text>
-              <Switch
-                value={notifications}
-                onValueChange={handleToggleNotifications}
-                trackColor={{ false: '#cbd5e1', true: colors.primary }}
-                thumbColor="#ffffff"
-              />
-            </View>
-
-            <View style={[styles.divider, isDarkMode && styles.darkDivider]} />
-
-            <View style={styles.settingRow}>
-              <IosSquircleIcon name="appearance" color="#0A84FF" />
-              <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Dark Mode</Text>
-              <Switch
-                value={isDarkMode}
-                onValueChange={toggleDarkMode}
-                trackColor={{ false: '#cbd5e1', true: colors.primary }}
-                thumbColor="#ffffff"
-              />
-            </View>
-
-          </View>
-
-          {/* Section: Classroom & Programme */}
-          <Text style={styles.sectionHeading}>PROGRAMME & CLASSROOM</Text>
-          <View style={[styles.cardGroup, isDarkMode && styles.darkCard]}>
-            <View style={styles.settingRow}>
-              <IosSquircleIcon name="graduation" color="#0A84FF" />
-              <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Programme of Study</Text>
-                <Text style={{ fontSize: 13, color: isDarkMode ? '#94a3b8' : '#64748b', marginTop: 2 }}>
-                  {profile?.department || 'General Campus'}
+              <View style={styles.profileInfo}>
+                <Text style={[styles.profileName, { color: colors.text }]} numberOfLines={1}>
+                  {firstName}
+                </Text>
+                <Text style={[styles.profileSub, { color: colors.textMuted }]} numberOfLines={1}>
+                  Show profile
                 </Text>
               </View>
-              <View style={[styles.levelBadge, { backgroundColor: isDarkMode ? 'rgba(59, 130, 246, 0.18)' : '#eff6ff' }]}>
-                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
-                  {profile?.year_level || 'Active'}
+              <ChevronRight size={20} color={colors.text} strokeWidth={1.8} />
+            </TouchableOpacity>
+
+            {/* Study & compete */}
+            <PressableScale
+              accessibilityRole="button"
+              style={[styles.promoCard, softCard]}
+              activeOpacity={0.9}
+              onPress={() => router.push('/study')}
+            >
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={[styles.promoTitle, { color: colors.text }]}>Study & compete</Text>
+                <Text style={[styles.promoSub, { color: colors.textSecondary }]}>
+                  Quick lessons from your courses. Keep a streak and climb your class leaderboard.
                 </Text>
               </View>
-            </View>
-
-            {/* If Rep: Show Class Code with One-Tap Share */}
-            {role === 'rep' && (
-              <>
-                <View style={[styles.divider, isDarkMode && styles.darkDivider]} />
-                <View style={[styles.settingRow, { paddingVertical: 14 }]}>
-                  <IosSquircleIcon name="sparkles" color="#30D158" />
-                  <View style={{ flex: 1, marginRight: 8 }}>
-                    <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Class Invitation Code</Text>
-                    <Text style={{ fontSize: 12, color: isDarkMode ? '#94a3b8' : '#64748b', marginTop: 2 }}>
-                      Share this code with your classmates to join your timetable
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={[styles.shareCodeBtn, { backgroundColor: colors.primary }]}
-                    onPress={handleShareClassCode}
-                    activeOpacity={0.8}
-                  >
-                    <Share2 size={14} color="#ffffff" />
-                    <Text style={styles.shareCodeBtnText}>Share Code</Text>
-                  </TouchableOpacity>
+              {/* Small composed illustration */}
+              <View style={styles.promoArt}>
+                <View style={[styles.promoBlob, { backgroundColor: colors.lavender }]}>
+                  <Trophy size={30} color={colors.lavenderText} strokeWidth={1.8} />
                 </View>
-              </>
-            )}
+                <View style={[styles.promoBlobSmall, { backgroundColor: colors.peach }]}>
+                  <Flame size={18} color={colors.peachText} fill={colors.peachText} strokeWidth={2} />
+                </View>
+                <View style={[styles.promoBlobTiny, { backgroundColor: colors.mint }]}>
+                  <Zap size={13} color={colors.mintText} fill={colors.mintText} strokeWidth={2.2} />
+                </View>
+              </View>
+            </PressableScale>
 
-            <View style={[styles.divider, isDarkMode && styles.darkDivider]} />
-            <TouchableOpacity
-              style={styles.settingRowBtn}
-              activeOpacity={0.7}
+            {/* Your class */}
+            <Text style={[styles.sectionHeading, { color: colors.text }]}>Your class</Text>
+            <SettingsRow colors={colors}
+              icon={GraduationCap}
+              label={cohortCode ? 'Class code' : 'Join a class'}
+              sub={
+                cohortCode
+                  ? `${cohortCode}${profile?.department ? ` · ${profile.department}` : ''}`
+                  : 'Enter the code from your Course Rep'
+              }
+              last
+              onPress={() => setClassModalVisible(true)}
+              trailing={
+                <Text style={[styles.rowAction, { color: colors.text }]}>{cohortCode ? 'Change' : 'Join'}</Text>
+              }
+            />
+
+            {/* Account */}
+            <Text style={[styles.sectionHeading, { color: colors.text }]}>Account</Text>
+            <SettingsRow colors={colors} icon={UserRound} label="Personal information" onPress={() => router.push('/edit-profile')} />
+            <SettingsRow colors={colors} icon={Lock} label="Login & security" onPress={() => router.push('/change-password')} />
+            <SettingsRow colors={colors} icon={Shield} label="Privacy & data" last onPress={() => router.push('/privacy-settings')} />
+
+            {/* Preferences */}
+            <Text style={[styles.sectionHeading, { color: colors.text }]}>Preferences</Text>
+            <SettingsRow colors={colors}
+              icon={Bell}
+              label="Notifications"
+              sub="Class reminders, notices and messages"
+              trailing={
+                <Switch
+                  value={notifications}
+                  onValueChange={handleToggleNotifications}
+                  trackColor={{ false: isDarkMode ? '#3f3f46' : '#e4e4e7', true: colors.mintText }}
+                  thumbColor="#ffffff"
+                />
+              }
+            />
+            <SettingsRow colors={colors}
+              icon={Moon}
+              label="Dark mode"
+              last
+              trailing={<ThemeToggleSwitch value={isDarkMode} onValueChange={toggleDarkMode} />}
+            />
+
+            {/* Content */}
+            <Text style={[styles.sectionHeading, { color: colors.text }]}>Content</Text>
+            <SettingsRow colors={colors} icon={HardDrive} label="Course materials & downloads" onPress={() => router.push('/documents')} />
+            <SettingsRow colors={colors} icon={Archive} label="Archived chats" last onPress={() => router.push('/archived-chats')} />
+
+            {/* Support */}
+            <Text style={[styles.sectionHeading, { color: colors.text }]}>Support</Text>
+            <SettingsRow colors={colors}
+              icon={Compass}
+              label="Take the tour"
+              sub="A quick walkthrough of the app"
               onPress={() => {
-                setNewCodeInput('');
-                setMatchedCohort(null);
-                setNewCodeError(null);
-                setNewCodeSuccess(false);
-                setChangeCodeModalVisible(true);
+                router.navigate('/(tabs)/dashboard');
+                setTimeout(() => startTour(), 500);
               }}
-            >
-              <IosSquircleIcon name="privacy" color="#8E8E93" />
-              <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Switch Class / Enter Code</Text>
-              <ChevronRight size={18} color={isDarkMode ? '#64748b' : '#94a3b8'} />
-            </TouchableOpacity>
-          </View>
+            />
+            <SettingsRow colors={colors} icon={LifeBuoy} label="Help & feedback" onPress={() => router.push('/help-feedback')} />
+            <SettingsRow colors={colors} icon={Share2} label="Invite classmates" onPress={handleInvite} />
+            <SettingsRow colors={colors} icon={Info} label="About Echo" last onPress={() => router.push('/about')} />
 
-          {/* Section: Account & Security */}
-          <Text style={styles.sectionHeading}>ACCOUNT & SECURITY</Text>
-          <View style={[styles.cardGroup, isDarkMode && styles.darkCard]}>
-            <TouchableOpacity style={styles.settingRowBtn} activeOpacity={0.7} onPress={() => router.push('/edit-profile')}>
-              <IosSquircleIcon name="profile" color="#30D158" />
-              <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Edit Profile</Text>
-              <ChevronRight size={18} color={isDarkMode ? '#64748b' : '#94a3b8'} />
-            </TouchableOpacity>
-
-            <View style={[styles.divider, isDarkMode && styles.darkDivider]} />
-
-            <TouchableOpacity style={styles.settingRowBtn} activeOpacity={0.7} onPress={() => router.push('/change-password')}>
-              <IosSquircleIcon name="lock" color="#FF9F0A" />
-              <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Change Password</Text>
-              <ChevronRight size={18} color={isDarkMode ? '#64748b' : '#94a3b8'} />
-            </TouchableOpacity>
-
-            <View style={[styles.divider, isDarkMode && styles.darkDivider]} />
-
-            <TouchableOpacity style={styles.settingRowBtn} activeOpacity={0.7} onPress={() => router.push('/privacy-settings')}>
-              <IosSquircleIcon name="privacy" color="#8E8E93" />
-              <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Privacy Settings</Text>
-              <ChevronRight size={18} color={isDarkMode ? '#64748b' : '#94a3b8'} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Section: Support */}
-          <Text style={styles.sectionHeading}>SUPPORT & DISCOVERY</Text>
-          <View style={[styles.cardGroup, isDarkMode && styles.darkCard]}>
-            <TouchableOpacity style={styles.settingRowBtn} activeOpacity={0.7} onPress={() => router.push('/')}>
-              <IosSquircleIcon name="sparkles" color="#BF5AF2" />
-              <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>App Tour & Onboarding</Text>
-              <ChevronRight size={18} color={isDarkMode ? '#64748b' : '#94a3b8'} />
-            </TouchableOpacity>
-
-            <View style={[styles.divider, isDarkMode && styles.darkDivider]} />
-
-            <TouchableOpacity style={styles.settingRowBtn} activeOpacity={0.7} onPress={() => router.push('/help-feedback')}>
-              <IosSquircleIcon name="help" color="#32ADE6" />
-              <Text style={[styles.settingLabel, isDarkMode && styles.darkText]}>Help & Feedback</Text>
-              <ChevronRight size={18} color={isDarkMode ? '#64748b' : '#94a3b8'} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Danger Zone: Account Management */}
-          <Text style={[styles.sectionHeading, { color: '#dc2626' }]}>Delete Account</Text>
-          <View style={[styles.cardGroup, isDarkMode && styles.darkCard, { borderColor: isDarkMode ? '#451a1a' : '#fee2e2' }]}>
+            {/* Log out */}
             <TouchableOpacity
-              style={styles.settingRowBtn}
-              activeOpacity={0.7}
-              onPress={(e) => handleDeleteAccount(getAnchorFromEvent(e))}
-              disabled={isDeleting}
+              accessibilityRole="button"
+              style={styles.logoutBtn}
+              activeOpacity={0.6}
+              onPress={(e) => handleSignOut(getAnchorFromEvent(e))}
             >
-              <IosSquircleIcon name="delete" color="#FF3B30" loading={isDeleting} />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.settingLabel, { color: '#dc2626', fontWeight: '700' }]}>
-                  {isDeleting ? 'Deleting Account...' : 'Delete Account'}
-                </Text>
-                <Text style={{ fontSize: 11, color: isDarkMode ? '#94a3b8' : '#64748b', marginTop: 1 }}>
-                  Permanently remove your account and all data
-                </Text>
-              </View>
-              <ChevronRight size={18} color="#dc2626" />
+              <Text style={[styles.logoutText, { color: colors.text }]}>Log out</Text>
             </TouchableOpacity>
+
+            <Text style={[styles.versionText, { color: colors.textMuted }]}>
+              {APP_NAME} · Version {APP_VERSION}
+            </Text>
           </View>
+        </ScrollView>
+      </SafeAreaView>
 
-          {/* Sign Out */}
-          <TouchableOpacity
-            style={[styles.signOutBtn, isDarkMode && styles.darkSignOutBtn]}
-            activeOpacity={0.8}
-            onPress={(e) => handleSignOut(getAnchorFromEvent(e))}
-          >
-            <LogOut size={20} color="#dc2626" />
-            <Text style={styles.signOutText}>Sign Out</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-
-      <GlassActionModal
-        visible={!!confirmMode}
-        anchor={confirmAnchor}
-        onClose={() => setConfirmMode(null)}
-        previewTitle={confirmMode === 'signout' ? 'Sign Out' : 'Delete Account Permanently'}
-        previewSubtitle={
-          confirmMode === 'signout'
-            ? 'Are you sure you want to sign out of Lecta?'
-            : 'All your profile data, bookmarks, tasks, and message history will be permanently deleted.'
-        }
-        actions={
-          confirmMode === 'signout'
-            ? [
-                {
-                  key: 'signout',
-                  label: 'Sign Out',
-                  destructive: true,
-                  icon: <LogOut size={19} color="#ef4444" />,
-                  onPress: executeSignOut,
-                },
-                {
-                  key: 'cancel',
-                  label: 'Cancel',
-                  dividerBefore: true,
-                  icon: <X size={19} color={colors.textSecondary} />,
-                  onPress: () => setConfirmMode(null),
-                },
-              ]
-            : confirmMode === 'delete'
-            ? [
-                {
-                  key: 'delete',
-                  label: 'Delete My Account',
-                  destructive: true,
-                  icon: <Trash2 size={19} color="#ef4444" />,
-                  onPress: executeDeleteAccount,
-                },
-                {
-                  key: 'cancel',
-                  label: 'Cancel',
-                  dividerBefore: true,
-                  icon: <X size={19} color={colors.textSecondary} />,
-                  onPress: () => setConfirmMode(null),
-                },
-              ]
-            : []
-        }
-      />
-      <GlassActionModal
-        visible={accountDeletedOpen}
-        anchor={confirmAnchor}
-        onClose={finishAccountDeletion}
-        previewTitle="Account Deleted"
-        previewSubtitle="Your account and all associated data have been permanently removed."
-        actions={[
-          {
-            key: 'done',
-            label: 'Done',
-            icon: <CheckCircle2 size={19} color="#10b981" />,
-            onPress: finishAccountDeletion,
-          },
-        ]}
+      <ClassAccessModal
+        visible={classModalVisible}
+        onClose={() => setClassModalVisible(false)}
+        onSuccess={() => {
+          queryClient.invalidateQueries();
+        }}
+        userId={user?.id}
       />
 
-      {/* ── SWITCH / ENTER CLASS CODE MODAL ── */}
-      <Modal visible={changeCodeModalVisible} transparent animationType="slide">
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View
-            style={[
-              styles.codeModalCard,
-              { backgroundColor: isDarkMode ? '#18181b' : '#ffffff', borderColor: isDarkMode ? '#27272a' : '#e2e8f0' },
-            ]}
-          >
-            <View style={{ width: '100%', alignItems: 'center' }}>
-              <View style={[styles.codeIconWrap, { backgroundColor: isDarkMode ? '#1e3a8a35' : '#eff6ff' }]}>
-                <GraduationCap size={30} color={colors.primary} />
-              </View>
-              <Text style={[styles.codeModalTitle, { color: isDarkMode ? '#ffffff' : '#0f172a' }]}>
-                Enter Class Access Code
-              </Text>
-              <Text style={[styles.codeModalSub, { color: isDarkMode ? '#a1a1aa' : '#64748b' }]}>
-                Join a different programme of study or update your classroom cohort.
-              </Text>
-            </View>
-
-            {newCodeError && (
-              <View style={[styles.codeErrorBanner, { backgroundColor: isDarkMode ? '#450a0a' : '#fef2f2' }]}>
-                <Text style={{ color: '#ef4444', fontSize: 13, fontWeight: '600' }}>{newCodeError}</Text>
-              </View>
-            )}
-
-            {newCodeSuccess ? (
-              <View style={{ width: '100%', alignItems: 'center', marginVertical: 14 }}>
-                <CheckCircle2 size={36} color="#10b981" />
-                <Text style={{ fontSize: 16, fontWeight: '700', color: '#10b981', marginTop: 8 }}>
-                  Joined {matchedCohort?.programmeName || 'Classroom'}!
-                </Text>
-              </View>
-            ) : (
-              <>
-                <View style={[styles.codeInputRow, { backgroundColor: isDarkMode ? '#171717' : '#f8faff', borderColor: matchedCohort ? '#10b981' : (isDarkMode ? '#27272a' : '#dde5f0') }]}>
-                  <KeyRound size={18} color={matchedCohort ? '#10b981' : colors.textMuted} />
-                  <TextInput
-                    style={[styles.codeInput, { color: isDarkMode ? '#ffffff' : '#0f172a' }]}
-                    placeholder="e.g. LAW-300 or ENG-200"
-                    placeholderTextColor={isDarkMode ? '#737373' : '#94a3b8'}
-                    value={newCodeInput}
-                    onChangeText={handleNewCodeChange}
-                    autoCapitalize="characters"
-                    autoCorrect={false}
-                  />
-                  {matchedCohort && <CheckCircle2 size={18} color="#10b981" />}
-                </View>
-
-                {matchedCohort && (
-                  <View style={[styles.cohortBadge, { backgroundColor: isDarkMode ? '#064e3b35' : '#ecfdf5' }]}>
-                    <Sparkles size={14} color="#10b981" />
-                    <Text style={{ color: isDarkMode ? '#6ee7b7' : '#047857', fontSize: 12, fontWeight: '700' }}>
-                      {matchedCohort.programmeName} • {matchedCohort.yearLevel}
-                    </Text>
-                  </View>
-                )}
-
-                <TouchableOpacity
-                  style={[styles.submitCodeBtn, { backgroundColor: colors.primary }]}
-                  onPress={handleApplyNewCode}
-                  disabled={newCodeLoading}
-                  activeOpacity={0.85}
-                >
-                  {newCodeLoading ? (
-                    <ActivityIndicator color="#ffffff" />
-                  ) : (
-                    <Text style={styles.submitCodeBtnText}>Apply Code</Text>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={{ marginTop: 12, padding: 6 }}
-                  onPress={() => setChangeCodeModalVisible(false)}
-                >
-                  <Text style={{ color: isDarkMode ? '#a1a1aa' : '#64748b', fontSize: 13, fontWeight: '600' }}>
-                    Cancel
-                  </Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+      <ConfirmSheet
+        visible={confirmSignOut}
+        title="Log out?"
+        paragraphs={["You'll need to sign in again to see your classes, chats and files."]}
+        confirmLabel="Log out"
+        destructive={false}
+        icon={<LogOut size={24} color={colors.lavenderText} />}
+        onConfirm={executeSignOut}
+        onClose={() => setConfirmSignOut(false)}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f8fafc',
-  },
-  darkContainer: {
-    backgroundColor: '#000000',
-  },
-  scrollView: {
-    flex: 1,
-  },
+  container: { flex: 1 },
+  scrollView: { flex: 1 },
   content: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 110,
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    paddingHorizontal: 24,
+    paddingTop: 18,
+    paddingBottom: 130,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 22,
   },
   headerTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#0f172a',
-    marginBottom: 20,
+    fontSize: 32,
+    fontWeight: '600',
+    letterSpacing: -0.6,
   },
-  darkText: {
-    color: '#ffffff',
-  },
-  darkSubtext: {
-    color: '#a3a3a3',
-  },
-  profileCard: {
+  profileRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 24,
-    gap: 14,
-    shadowColor: '#64748b',
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 2,
+    gap: 16,
+    paddingBottom: 18,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginBottom: 26,
   },
-  darkCard: {
-    backgroundColor: '#121212',
-    borderColor: '#262626',
+  avatarImage: { width: 62, height: 62, borderRadius: 31 },
+  profileInfo: { flex: 1 },
+  profileName: { fontSize: 18, fontWeight: '500' },
+  profileSub: { fontSize: 14.5, marginTop: 2 },
+  promoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 18,
+    paddingVertical: 20,
+    paddingLeft: 20,
+    paddingRight: 16,
+    marginBottom: 34,
   },
-  avatarWrap: { position: 'relative' },
-  avatarImage: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-  },
-  avatar: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#2563eb',
+  promoTitle: { fontSize: 18, fontWeight: '600', letterSpacing: -0.2, marginBottom: 6 },
+  promoSub: { fontSize: 14.5, lineHeight: 20 },
+  promoArt: { width: 96, height: 80 },
+  promoBlob: {
+    position: 'absolute',
+    right: 10,
+    top: 4,
+    width: 64,
+    height: 64,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+    transform: [{ rotate: '-8deg' }],
   },
-  avatarText: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#ffffff',
+  promoBlobSmall: {
+    position: 'absolute',
+    left: 2,
+    bottom: 0,
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    transform: [{ rotate: '10deg' }],
   },
-  profileInfo: {
-    flex: 1,
-  },
-  profileName: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  profileEmail: {
-    fontSize: 13,
-    color: '#64748b',
-    marginTop: 2,
-  },
-  profileRole: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#2563eb',
-    marginTop: 4,
+  promoBlobTiny: {
+    position: 'absolute',
+    right: 0,
+    bottom: 2,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sectionHeading: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#94a3b8',
-    letterSpacing: 1.2,
-    marginBottom: 10,
-    marginLeft: 4,
-  },
-  cardGroup: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 20,
-  },
-  settingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    gap: 14,
-  },
-  settingRowBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    gap: 14,
-  },
-  settingLabel: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#1e293b',
-  },
-  divider: {
-    height: 1,
-    backgroundColor: '#f1f5f9',
-  },
-  darkDivider: {
-    backgroundColor: '#1f1f1f',
-  },
-  signOutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fef2f2',
-    borderRadius: 20,
-    paddingVertical: 16,
-    gap: 10,
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: '#fecaca',
-  },
-  darkSignOutBtn: {
-    backgroundColor: '#450a0a',
-    borderColor: '#7f1d1d',
-  },
-  signOutText: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#dc2626',
-  },
-  levelBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  shareCodeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  shareCodeBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  codeModalCard: {
-    width: '100%',
-    maxWidth: 400,
-    borderRadius: 24,
-    borderWidth: 1,
-    padding: 24,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 24,
-    elevation: 20,
-  },
-  codeIconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
-  },
-  codeModalTitle: {
-    fontSize: 20,
-    fontWeight: '800',
+    fontSize: 22,
+    fontWeight: '600',
+    letterSpacing: -0.3,
     marginBottom: 6,
-    textAlign: 'center',
   },
-  codeModalSub: {
+  logoutBtn: {
+    alignSelf: 'flex-start',
+    marginTop: 30,
+    paddingVertical: 6,
+  },
+  rowAction: {
+    fontSize: 15.5,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  versionText: {
     fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 16,
+    marginTop: 18,
   },
-  codeErrorBanner: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    width: '100%',
-    marginBottom: 10,
-  },
-  codeInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    height: 52,
-    width: '100%',
-    marginBottom: 10,
-    gap: 10,
-  },
-  codeInput: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 1.5,
-  },
-  cohortBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    width: '100%',
-    marginBottom: 14,
-  },
-  submitCodeBtn: {
-    height: 48,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-    marginTop: 4,
-  },
-  submitCodeBtnText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '700',
+  logoutText: {
+    fontSize: 16.5,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
   },
 });

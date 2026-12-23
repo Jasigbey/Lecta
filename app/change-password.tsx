@@ -12,13 +12,15 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronLeft, Lock, Eye, EyeOff, CheckCircle2, AlertCircle, ShieldCheck } from 'lucide-react-native';
+import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, ShieldCheck } from 'lucide-react-native';
 import { router } from 'expo-router';
-import { ActivityIndicator } from 'react-native';
+import { LogoSpinner } from '../components/common/LogoSpinner';
+import { SettingsTopBar, SettingsTitle } from '../components/settings/SettingsUI';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
+import { toast } from '../lib/toast';
 
 export default function ChangePasswordScreen() {
   const { colors, isDarkMode } = useTheme();
@@ -48,12 +50,12 @@ export default function ChangePasswordScreen() {
 
   const handleSubmit = async (anchor?: PopoverAnchor | null) => {
     if (!isValid || isSubmitting) {
-      Alert.alert('Validation Error', 'Please ensure all password requirements and field matches are satisfied.');
+      toast.fromAlert('Validation Error', 'Please ensure all password requirements and field matches are satisfied.');
       return;
     }
 
     if (!user?.email) {
-      Alert.alert('Error', 'You must be logged in to change your password.');
+      toast.fromAlert('Error', 'You must be logged in to change your password.');
       return;
     }
 
@@ -68,7 +70,7 @@ export default function ChangePasswordScreen() {
 
       if (signInError) {
         setIsSubmitting(false);
-        Alert.alert('Incorrect Password', 'Your current password is incorrect. Please check and try again.');
+        toast.fromAlert('Incorrect Password', 'Your current password is incorrect. Please check and try again.');
         return;
       }
 
@@ -80,7 +82,7 @@ export default function ChangePasswordScreen() {
       setIsSubmitting(false);
 
       if (updateError) {
-        Alert.alert('Update Failed', updateError.message);
+        toast.fromAlert('Update Failed', updateError.message);
         return;
       }
 
@@ -91,7 +93,7 @@ export default function ChangePasswordScreen() {
       });
     } catch (err: any) {
       setIsSubmitting(false);
-      Alert.alert('Error', err.message || 'An unexpected error occurred.');
+      toast.fromAlert('Error', err.message || 'An unexpected error occurred.');
     }
   };
 
@@ -99,23 +101,7 @@ export default function ChangePasswordScreen() {
     <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
       <StatusBar barStyle={colors.statusBar} />
 
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
-          style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
-
-        <View style={styles.headerCenter}>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>Change Password</Text>
-          <Text style={[styles.headerSub, { color: colors.textSecondary }]}>Update your account security</Text>
-        </View>
-
-        <View style={{ width: 38 }} />
-      </View>
+      <SettingsTopBar />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
@@ -124,10 +110,11 @@ export default function ChangePasswordScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
+          <SettingsTitle title="Login & security" subtitle="Update the password you use to sign in" />
 
           {/* Banner Card */}
-          <View style={[styles.bannerCard, { backgroundColor: isDarkMode ? '#141414' : '#eff6ff', borderColor: isDarkMode ? '#262626' : '#bfdbfe' }]}>
-            <ShieldCheck size={28} color="#2563eb" />
+          <View style={[styles.bannerCard, { backgroundColor: isDarkMode ? '#141414' : '#f4f4f5', borderColor: isDarkMode ? '#262626' : '#e5e5e5' }]}>
+            <ShieldCheck size={28} color={colors.primary} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.bannerTitle, { color: colors.text }]}>Secure Your Account</Text>
               <Text style={[styles.bannerSub, { color: colors.textSecondary }]}>Choose a strong password with at least 8 characters including numbers and symbols.</Text>
@@ -146,7 +133,7 @@ export default function ChangePasswordScreen() {
               placeholderTextColor={colors.textMuted}
               secureTextEntry={!showCurrent}
             />
-            <TouchableOpacity onPress={() => setShowCurrent((v) => !v)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setShowCurrent((v) => !v)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               {showCurrent ? <EyeOff size={18} color={colors.textSecondary} /> : <Eye size={18} color={colors.textSecondary} />}
             </TouchableOpacity>
           </View>
@@ -163,14 +150,14 @@ export default function ChangePasswordScreen() {
               placeholderTextColor={colors.textMuted}
               secureTextEntry={!showNew}
             />
-            <TouchableOpacity onPress={() => setShowNew((v) => !v)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setShowNew((v) => !v)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               {showNew ? <EyeOff size={18} color={colors.textSecondary} /> : <Eye size={18} color={colors.textSecondary} />}
             </TouchableOpacity>
           </View>
 
           {/* Confirm New Password */}
           <Text style={[styles.label, { color: colors.textSecondary, marginTop: 16 }]}>Confirm New Password</Text>
-          <View style={[styles.inputRow, { backgroundColor: colors.card, borderColor: isMatching ? '#10b981' : colors.cardBorder }]}>
+          <View style={[styles.inputRow, { backgroundColor: colors.card, borderColor: isMatching ? colors.success : colors.cardBorder }]}>
             <Lock size={18} color={colors.textSecondary} />
             <TextInput
               style={[styles.input, { color: colors.text }]}
@@ -180,45 +167,45 @@ export default function ChangePasswordScreen() {
               placeholderTextColor={colors.textMuted}
               secureTextEntry={!showConfirm}
             />
-            <TouchableOpacity onPress={() => setShowConfirm((v) => !v)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setShowConfirm((v) => !v)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               {showConfirm ? <EyeOff size={18} color={colors.textSecondary} /> : <Eye size={18} color={colors.textSecondary} />}
             </TouchableOpacity>
           </View>
 
           {/* Requirements Checklist */}
           <View style={[styles.checklistCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-            <Text style={[styles.checklistTitle, { color: colors.textMuted }]}>PASSWORD REQUIREMENTS</Text>
+            <Text style={[styles.checklistTitle, { color: colors.textMuted }]}>Password requirements</Text>
 
             <View style={styles.checkItem}>
-              {hasMinLength ? <CheckCircle2 size={16} color="#10b981" /> : <AlertCircle size={16} color={colors.textMuted} />}
+              {hasMinLength ? <CheckCircle2 size={16} color={colors.success} /> : <AlertCircle size={16} color={colors.textMuted} />}
               <Text style={[styles.checkText, { color: hasMinLength ? colors.text : colors.textMuted }]}>At least 8 characters long</Text>
             </View>
 
             <View style={styles.checkItem}>
-              {hasNumber ? <CheckCircle2 size={16} color="#10b981" /> : <AlertCircle size={16} color={colors.textMuted} />}
+              {hasNumber ? <CheckCircle2 size={16} color={colors.success} /> : <AlertCircle size={16} color={colors.textMuted} />}
               <Text style={[styles.checkText, { color: hasNumber ? colors.text : colors.textMuted }]}>Contains at least one number (0-9)</Text>
             </View>
 
             <View style={styles.checkItem}>
-              {hasSpecial ? <CheckCircle2 size={16} color="#10b981" /> : <AlertCircle size={16} color={colors.textMuted} />}
+              {hasSpecial ? <CheckCircle2 size={16} color={colors.success} /> : <AlertCircle size={16} color={colors.textMuted} />}
               <Text style={[styles.checkText, { color: hasSpecial ? colors.text : colors.textMuted }]}>Contains special symbol (optional/recommended)</Text>
             </View>
 
             <View style={styles.checkItem}>
-              {isMatching ? <CheckCircle2 size={16} color="#10b981" /> : <AlertCircle size={16} color={colors.textMuted} />}
+              {isMatching ? <CheckCircle2 size={16} color={colors.success} /> : <AlertCircle size={16} color={colors.textMuted} />}
               <Text style={[styles.checkText, { color: isMatching ? colors.text : colors.textMuted }]}>New passwords match</Text>
             </View>
           </View>
 
           {/* Submit Button */}
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[styles.submitBtn, (!isValid || isSubmitting) && styles.submitBtnDisabled]}
             onPress={(e) => handleSubmit(getAnchorFromEvent(e))}
             activeOpacity={0.85}
             disabled={!isValid || isSubmitting}
           >
             {isSubmitting ? (
-              <ActivityIndicator size="small" color="#ffffff" />
+              <LogoSpinner size="small" color="#ffffff" />
             ) : (
               <Text style={styles.submitText}>Update Password</Text>
             )}
@@ -243,7 +230,7 @@ export default function ChangePasswordScreen() {
                 {
                   key: 'done',
                   label: 'Done',
-                  icon: <CheckCircle2 size={19} color="#10b981" />,
+                  icon: <CheckCircle2 size={19} color={colors.success} />,
                   onPress: () => {
                     setCompletionModal(null);
                     router.back();
@@ -271,16 +258,16 @@ const styles = StyleSheet.create({
   backBtn: {
     width: 38,
     height: 38,
-    borderRadius: 11,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCenter: { flex: 1 },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
+  headerTitle: { fontSize: 17, fontWeight: '600' },
   headerSub: { fontSize: 12, fontWeight: '500', marginTop: 1 },
 
-  content: { paddingHorizontal: 20, paddingTop: 20 },
+  content: { paddingHorizontal: 24, paddingTop: 4 },
 
   bannerCard: {
     flexDirection: 'row',
@@ -291,7 +278,7 @@ const styles = StyleSheet.create({
     gap: 14,
     marginBottom: 20,
   },
-  bannerTitle: { fontSize: 15, fontWeight: '800', marginBottom: 2 },
+  bannerTitle: { fontSize: 15, fontWeight: '600', marginBottom: 2 },
   bannerSub: { fontSize: 12, lineHeight: 17 },
 
   label: { fontSize: 12, fontWeight: '700', letterSpacing: 0.5, marginBottom: 6, textTransform: 'uppercase' },
@@ -315,7 +302,7 @@ const styles = StyleSheet.create({
     marginBottom: 24,
     gap: 10,
   },
-  checklistTitle: { fontSize: 10, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
+  checklistTitle: { fontSize: 10, fontWeight: '600', letterSpacing: 0.2, marginBottom: 4 },
   checkItem: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   checkText: { fontSize: 13, fontWeight: '500' },
 
@@ -323,15 +310,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     borderRadius: 999,
     paddingVertical: 17,
-    shadowColor: '#2563eb',
+    shadowColor: '#171717',
     shadowOpacity: 0.35,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  submitBtnDisabled: { backgroundColor: '#94a3b8' },
-  submitText: { fontSize: 16, fontWeight: '800', color: '#ffffff' },
+  submitBtnDisabled: { backgroundColor: '#a1a1aa' },
+  submitText: { fontSize: 16, fontWeight: '600', color: '#ffffff' },
 });

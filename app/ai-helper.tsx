@@ -7,15 +7,16 @@ import {
   Platform,
   TouchableOpacity,
   StyleSheet,
-  ActivityIndicator,
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, Sparkles, History, Plus, Trash2, X } from 'lucide-react-native';
+import { ArrowLeft, History, Trash2, X } from 'lucide-react-native';
+import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import * as LegacyFS from 'expo-file-system/legacy';
 import { router } from 'expo-router';
 import { safeStorage } from '../lib/storage';
-import { useTheme } from '../context/ThemeContext';
+import { useTheme, softCardStyle } from '../context/ThemeContext';
+import { Logo3D } from '../components/common/Logo3D';
 import { useAuth } from '../context/AuthContext';
 import { callGemini, streamGemini, GeminiMessage, GeminiAttachment } from '../lib/gemini';
 import { pickChatImage, pickChatDocument } from '../lib/chat-attachments';
@@ -23,10 +24,15 @@ import { ChatMessage, ChatSession, ChatAttachment } from '../types/ai';
 import { AiMessageItem } from '../components/ai/AiMessageItem';
 import { AiInputBar } from '../components/ai/AiInputBar';
 import { AiAttachModal } from '../components/ai/AiAttachModal';
+import { CourseMaterialPickerModal } from '../components/ai/CourseMaterialPickerModal';
 import { AiHistoryModal } from '../components/ai/AiHistoryModal';
 import { QuickPrompts } from '../components/ai/QuickPrompts';
 import { useCourses } from '../lib/courses-data';
 import { GlassActionModal, PopoverAnchor } from '../components/common/GlassActionModal';
+import { BubbleDotsLoader } from '../components/common/BubbleDotsLoader';
+import { safeJsonParse } from '../lib/safe-json';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
 
 const SESSIONS_STORAGE_KEY = '@lecta_ai_study_sessions_v2';
 
@@ -36,6 +42,22 @@ function formatTime(date: Date = new Date()) {
 
 export default function AIHelperScreen() {
   const { colors, isDarkMode } = useTheme();
+  const softCard = softCardStyle(colors, isDarkMode);
+
+  // First visit: point out where past chats live, then fade the tip away.
+  const [showHistoryTip, setShowHistoryTip] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    safeStorage.getItem('@lecta_ai_history_tip_seen').then((seen) => {
+      if (seen === '1') return;
+      setShowHistoryTip(true);
+      safeStorage.setItem('@lecta_ai_history_tip_seen', '1').catch(() => {});
+      timer = setTimeout(() => setShowHistoryTip(false), 4000);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
   const { user } = useAuth();
   const { data: dbCourses = [] } = useCourses();
   const flatListRef = useRef<FlatList<ChatMessage>>(null);
@@ -46,7 +68,7 @@ export default function AIHelperScreen() {
     user?.email?.split('@')[0] ||
     'there';
 
-  const initialGreeting = `Hi ${studentName}! I'm your Lecta AI Study Assistant powered by Gemini.
+  const initialGreeting = `Hi ${studentName}! I'm your Echo AI Study Assistant powered by Gemini.
 
 I can help you:
 • Summarize lecture notes & textbooks
@@ -78,6 +100,7 @@ What are we studying today?`;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [showMaterialPicker, setShowMaterialPicker] = useState(false);
   const [attachAnchor, setAttachAnchor] = useState<PopoverAnchor | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<ChatAttachment | null>(null);
   const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null);
@@ -92,13 +115,16 @@ What are we studying today?`;
         encoding: LegacyFS.EncodingType.Base64,
       });
     } catch (e) {
-      console.warn('Failed reading base64:', e);
+      log.warn('Failed reading base64:', e);
       return '';
     }
   };
 
   const handlePickImage = async (fromCamera: boolean) => {
     setShowAttachMenu(false);
+    if (Platform.OS !== 'web') {
+      await new Promise((r) => setTimeout(r, Platform.OS === 'android' ? 300 : 150));
+    }
     try {
       const picked = await pickChatImage(fromCamera);
       if (!picked) return;
@@ -111,12 +137,15 @@ What are we studying today?`;
         base64Data: b64,
       });
     } catch (err: any) {
-      Alert.alert('Photo Error', err?.message || 'Could not attach image');
+      toast.fromAlert('Photo Error', err?.message || 'Could not attach image');
     }
   };
 
   const handlePickDocument = async () => {
     setShowAttachMenu(false);
+    if (Platform.OS !== 'web') {
+      await new Promise((r) => setTimeout(r, Platform.OS === 'android' ? 300 : 150));
+    }
     try {
       const picked = await pickChatDocument();
       if (!picked) return;
@@ -129,7 +158,7 @@ What are we studying today?`;
         base64Data: b64,
       });
     } catch (err: any) {
-      Alert.alert('Document Error', err?.message || 'Could not attach file');
+      toast.fromAlert('Document Error', err?.message || 'Could not attach file');
     }
   };
 
@@ -141,7 +170,7 @@ What are we studying today?`;
     try {
       const stored = await safeStorage.getItem(SESSIONS_STORAGE_KEY);
       if (stored) {
-        const parsed: ChatSession[] = JSON.parse(stored);
+        const parsed: ChatSession[] = safeJsonParse(stored, []);
         if (parsed.length > 0) {
           setSessions(parsed);
           setCurrentSessionId(parsed[0].id);
@@ -155,7 +184,7 @@ What are we studying today?`;
       setChat(initial.messages);
       await safeStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify([initial]));
     } catch (err) {
-      console.error('Error loading AI sessions:', err);
+      log.error('Error loading AI sessions:', err);
       const initial = createInitialSession();
       setSessions([initial]);
       setCurrentSessionId(initial.id);
@@ -167,7 +196,7 @@ What are we studying today?`;
     try {
       await safeStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(updatedSessions));
     } catch (err) {
-      console.error('Failed to save AI sessions:', err);
+      log.error('Failed to save AI sessions:', err);
     }
   };
 
@@ -290,7 +319,7 @@ What are we studying today?`;
         return finalChat;
       });
     } catch (err: any) {
-      console.error('AI chat error:', err);
+      log.error('AI chat error:', err);
       const errorMsg: ChatMessage = {
         id: aiMsgId,
         sender: 'ai',
@@ -380,64 +409,64 @@ What are we studying today?`;
     [colors, isDarkMode, copiedId, handleCopy, handleQuizMe]
   );
 
+  // Once the student says something, the welcome note and suggestions step aside.
+  const hasStarted = chat.some((m) => m.sender === 'user');
+  const visibleChat = hasStarted ? chat.filter((m) => m.id !== 'welcome') : chat;
+
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: colors.background }]}
       edges={['top', 'bottom']}
     >
-      <View
-        style={[
-          styles.header,
-          { backgroundColor: colors.background, borderBottomColor: colors.cardBorder },
-        ]}
-      >
+      {/* Floating header: round buttons, the AI's avatar and a name/status pill */}
+      <View style={styles.header} pointerEvents="box-none">
         <TouchableOpacity
-          style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={[styles.roundBtn, softCard]}
           onPress={() => router.back()}
-          activeOpacity={0.7}
+          activeOpacity={0.75}
         >
-          <ArrowLeft size={20} color={colors.text} />
+          <ArrowLeft size={22} color={colors.text} strokeWidth={2} />
         </TouchableOpacity>
 
-        <View style={styles.headerInfo}>
-          <View style={styles.titleRow}>
-            <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-              {currentTitle}
+        <View style={styles.avatarCol} pointerEvents="none">
+          <Logo3D size={64} animated={loading} />
+          <View style={[styles.namePill, softCard]}>
+            <Text style={[styles.nameText, { color: colors.text }]}>Echo AI</Text>
+            <Text style={[styles.statusText, { color: colors.textMuted }]}>
+              {loading ? 'is thinking' : 'Ready to help'}
             </Text>
-            <View style={[styles.sparkleTag, { backgroundColor: '#eff6ff' }]}>
-              <Sparkles size={11} color={colors.primary} />
-              <Text style={styles.sparkleTagText}>AI</Text>
-            </View>
           </View>
-          <Text style={styles.headerSubtitle}>
-            {loading ? 'Thinking...' : 'Online • Ready to help'}
-          </Text>
         </View>
 
-        <View style={styles.headerActions}>
+        <View style={styles.rightCol}>
           <TouchableOpacity
-            style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-            onPress={() => setShowHistoryModal(true)}
-            activeOpacity={0.7}
-            accessibilityLabel="Past Chats"
+            accessibilityRole="button"
+            accessibilityLabel="Past chats"
+            style={[styles.roundBtn, softCard]}
+            onPress={() => {
+              setShowHistoryTip(false);
+              setShowHistoryModal(true);
+            }}
+            activeOpacity={0.75}
           >
-            <History size={18} color={colors.text} />
+            <History size={22} color={colors.text} strokeWidth={1.9} />
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.headerIconBtn, { backgroundColor: colors.primary, borderColor: colors.primary }]}
-            onPress={handleStartNewChat}
-            activeOpacity={0.8}
-            accessibilityLabel="New Chat"
-          >
-            <Plus size={18} color="#ffffff" />
-          </TouchableOpacity>
+          {showHistoryTip && (
+            <Reanimated.View entering={FadeIn.duration(260)} exiting={FadeOut.duration(200)} style={styles.tipWrap} pointerEvents="none">
+              <View style={[styles.tipArrow, { borderBottomColor: colors.primary }]} />
+              <View style={[styles.tip, { backgroundColor: colors.primary }]}>
+                <Text style={[styles.tipText, { color: colors.onPrimary }]}>Past chats</Text>
+              </View>
+            </Reanimated.View>
+          )}
         </View>
       </View>
 
       <FlatList
         ref={flatListRef}
-        data={chat}
+        data={visibleChat}
         keyExtractor={(item) => item.id}
         renderItem={renderAiMessageItem}
         style={styles.chatArea}
@@ -452,14 +481,17 @@ What are we studying today?`;
           <>
             {loading && !chat.some((m) => m.sender === 'ai' && !m.text && !m.isError) && (
               <View style={styles.aiLoadingRow}>
-                <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={{ color: colors.textSecondary, fontSize: 13.5, fontWeight: '600' }}>
-                  Lecta AI is analyzing...
-                </Text>
+                <BubbleDotsLoader
+                  dotColor={isDarkMode ? '#d4d4d8' : '#3f3f46'}
+                  dotSize={9}
+                  bubbleBackgroundColor={isDarkMode ? 'rgba(255,255,255,0.08)' : '#ebebf0'}
+                  borderColor="transparent"
+                  style={styles.thinkingBubble}
+                />
               </View>
             )}
 
-            {chat.length <= 2 && !loading && (
+            {!hasStarted && !loading && (
               <QuickPrompts
                 colors={colors}
                 courses={dbCourses}
@@ -494,8 +526,17 @@ What are we studying today?`;
         onClose={() => setShowAttachMenu(false)}
         onPickCamera={() => handlePickImage(true)}
         onPickGallery={() => handlePickImage(false)}
+        onPickCourseMaterial={() => setShowMaterialPicker(true)}
         onPickDoc={handlePickDocument}
         colors={colors}
+      />
+
+      <CourseMaterialPickerModal
+        visible={showMaterialPicker}
+        onClose={() => setShowMaterialPicker(false)}
+        onSelectMaterial={(attachment) => setPendingAttachment(attachment)}
+        colors={colors}
+        isDarkMode={isDarkMode}
       />
 
       <AiHistoryModal
@@ -521,7 +562,7 @@ What are we studying today?`;
             key: 'delete',
             label: 'Delete Chat',
             destructive: true,
-            icon: <Trash2 size={19} color="#ef4444" />,
+            icon: <Trash2 size={19} color={colors.danger} />,
             onPress: confirmDeleteSession,
           },
           {
@@ -543,65 +584,80 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 6,
+  },
+  roundBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarCol: {
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  namePill: {
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 18,
+    marginTop: -6,
+  },
+  nameText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  statusText: {
+    fontSize: 14,
+    marginTop: 1,
+  },
+  rightCol: {
+    alignItems: 'flex-end',
+    width: 52,
+  },
+  tipWrap: {
+    position: 'absolute',
+    top: 58,
+    right: 0,
+    alignItems: 'flex-end',
+  },
+  tipArrow: {
+    width: 0,
+    height: 0,
+    marginRight: 19,
+    borderLeftWidth: 7,
+    borderRightWidth: 7,
+    borderBottomWidth: 8,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+  },
+  tip: {
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    gap: 10,
-  },
-  headerIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  headerInfo: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  headerTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    flexShrink: 1,
-  },
-  sparkleTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingVertical: 10,
     borderRadius: 999,
   },
-  sparkleTagText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#1e40af',
+  tipText: {
+    fontSize: 15,
+    fontWeight: '500',
   },
-  headerSubtitle: {
-    fontSize: 11,
-    color: '#10b981',
-    fontWeight: '600',
-    marginTop: 1,
+  thinkingBubble: {
+    borderRadius: 24,
+    borderBottomLeftRadius: 24,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
   },
   chatArea: {
     flex: 1,
   },
   chatContent: {
-    paddingHorizontal: 16,
-    paddingVertical: 16,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 16,
   },
   aiLoadingRow: {
     flexDirection: 'row',

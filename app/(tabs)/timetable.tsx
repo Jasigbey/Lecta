@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import { PopModal, PopCard } from '../../components/common/PopModal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   View,
@@ -7,7 +8,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   StatusBar,
-  Modal,
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +29,7 @@ import {
 import { ClassAccessModal } from '../../components/common/ClassAccessModal';
 import { router, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
+import { useTheme, softCardStyle, softFill } from '../../context/ThemeContext';
 import { supabase } from '../../lib/supabase';
 import { safeStorage } from '../../lib/storage';
 import {
@@ -38,8 +38,11 @@ import {
   getDynamicWeekInfo,
   enrichClassesWithStatus,
 } from '../../lib/timetable-engine';
-import { scheduleClassReminder } from '../../lib/deadlines-engine';
+import { syncTodayClassReminders } from '../../lib/deadlines-engine';
+import { safeJsonParse } from '../../lib/safe-json';
+import { styles } from '../../styles/timetable.styles';
 
+import { PressableScale } from '../../components/common/PressableScale';
 const weekInfo = getDynamicWeekInfo();
 
 const initialTimetableData: DayGroup[] = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((dayCode) => ({
@@ -85,7 +88,7 @@ async function fetchTimetableData(): Promise<DayGroup[]> {
         startTime: e.start_time || '',
         endTime: e.end_time || '',
         location,
-        color: e.courses?.accent_color || '#2563eb',
+        color: e.courses?.accent_color || '#171717',
         type: e.class_type || 'Lecture',
       };
     });
@@ -125,7 +128,7 @@ export default function TimetableScreen() {
         if (!hasJoinedClass) return;
         const cached = await safeStorage.getItem('@lecta_timetable_cache');
         if (cached) {
-          const parsed = JSON.parse(cached);
+          const parsed = safeJsonParse(cached, null as any);
           if (Array.isArray(parsed) && parsed.length > 0) {
             queryClient.setQueryData(['timetable', hasJoinedClass], parsed);
           }
@@ -139,7 +142,7 @@ export default function TimetableScreen() {
     try {
       const stored = await safeStorage.getItem(`@lecta_attendance_${dateStr}`);
       if (stored) {
-        setAttendedMap(JSON.parse(stored));
+        setAttendedMap(safeJsonParse(stored, {}));
       } else {
         setAttendedMap({});
       }
@@ -188,28 +191,33 @@ export default function TimetableScreen() {
     };
   }, [timetableData, selectedDate, attendedMap]);
 
-  // Schedule 15-minute advance reminder for today's upcoming lectures
-  useEffect(() => {
+  // Today's classes as a stable string, so reminders re-sync only when the classes
+  // themselves change, not on every cache hydration, refetch or attendance toggle.
+  const todayReminderKey = useMemo(() => {
     const todayGroup = timetableData.find((d) => d.isToday);
-    if (todayGroup && todayGroup.classes.length > 0) {
-      const enrichedToday = enrichClassesWithStatus(todayGroup.classes, true, attendedMap);
-      for (const cls of enrichedToday) {
-        if (cls.status === 'next_up' || cls.status === 'upcoming') {
-          scheduleClassReminder({
-            id: cls.id,
-            title: cls.title,
-            venue: cls.location,
-            startTime: cls.startTime,
-            startMinutes: cls.startMinutes,
-          }).catch(() => {});
-        }
-      }
-    }
-  }, [timetableData, attendedMap]);
+    if (!todayGroup || todayGroup.classes.length === 0) return '[]';
+    const enrichedToday = enrichClassesWithStatus(todayGroup.classes, true, {});
+    return JSON.stringify(
+      enrichedToday.map((cls) => ({
+        id: cls.id,
+        title: cls.title,
+        venue: cls.location,
+        startTime: cls.startTime,
+        startMinutes: cls.startMinutes,
+      }))
+    );
+  }, [timetableData]);
 
-  const cutBg = isDarkMode ? colors.background : '#ffffff';
-  const monoBorder = isDarkMode ? 'rgba(255, 255, 255, 0.28)' : 'rgba(0, 0, 0, 0.2)';
+  // Keep exactly one 15-minute reminder per class today. The sync is idempotent
+  // (stable identifiers, stale ones cancelled), so re-running it never stacks reminders.
+  // An empty list (e.g. after leaving a class) cancels any leftover class reminders.
+  useEffect(() => {
+    syncTodayClassReminders(safeJsonParse(todayReminderKey, [])).catch(() => {});
+  }, [todayReminderKey]);
 
+  const softCard = softCardStyle(colors, isDarkMode);
+  const fill = softFill(isDarkMode);
+  
   return (
     <View style={[styles.pageContainer, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={colors.statusBar} />
@@ -219,14 +227,14 @@ export default function TimetableScreen() {
         style={[
           styles.topHeaderCut,
           {
-            backgroundColor: cutBg,
+            backgroundColor: colors.background,
             paddingTop: insets.top + 10,
           },
         ]}
       >
         <View style={styles.monthHeader}>
-          <Calendar size={18} color={colors.text} />
-          <Text style={[styles.monthText, { color: colors.text }]}>
+          <Calendar size={17} color={colors.textSecondary} />
+          <Text style={[styles.monthText, { color: colors.textSecondary }]}>
             {weekInfo.monthYearLabel.split(' ')[0].slice(0, 3).toUpperCase()}
           </Text>
         </View>
@@ -235,19 +243,19 @@ export default function TimetableScreen() {
           <View style={{ flex: 1 }}>
             <Text style={[styles.daySectionTitle, { color: colors.text }]}>
               {currentDayGroup
-                ? `${currentDayGroup.day}, ${currentDayGroup.monthName} ${currentDayGroup.date}`
+                ? `${currentDayGroup.day.charAt(0)}${currentDayGroup.day.slice(1).toLowerCase()}, ${currentDayGroup.monthName.charAt(0)}${currentDayGroup.monthName.slice(1).toLowerCase()} ${Number(currentDayGroup.date)}`
                 : ''}
             </Text>
             {currentDayGroup && currentDayGroup.totalClasses > 0 && (
               <Text style={[styles.progressSubtitle, { color: colors.textSecondary }]}>
-                {currentDayGroup.attendedCount} of {currentDayGroup.totalClasses} lectures attended
+                {currentDayGroup.attendedCount} of {currentDayGroup.totalClasses} attended
               </Text>
             )}
           </View>
 
           {currentDayGroup?.isToday && (
-            <View style={[styles.todayBadge, { backgroundColor: '#eff6ff', borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth }]}>
-              <Text style={[styles.todayBadgeText, { color: '#1e40af' }]}>TODAY</Text>
+            <View style={[styles.todayBadge, { backgroundColor: colors.lavender }]}>
+              <Text style={[styles.todayBadgeText, { color: colors.lavenderText }]}>Today</Text>
             </View>
           )}
         </View>
@@ -259,9 +267,8 @@ export default function TimetableScreen() {
         <View
           style={[
             styles.sidebarPill,
+            softCard,
             {
-              backgroundColor: colors.primary,
-              shadowColor: colors.primary,
               marginBottom: Math.max(insets.bottom, 12) + 84,
             },
           ]}
@@ -273,16 +280,16 @@ export default function TimetableScreen() {
               const hasClasses = dayGroup.classes.length > 0;
 
               return (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={dayGroup.day}
-                  style={[styles.dayPill, isSelected && styles.dayPillActive]}
+                  style={[styles.dayPill, isSelected && { backgroundColor: colors.lavender }]}
                   activeOpacity={0.8}
                   onPress={() => setSelectedDate(dayGroup.date)}
                 >
                   <Text
                     style={[
                       styles.dayName,
-                      { color: isSelected ? colors.primary : 'rgba(255, 255, 255, 0.85)' },
+                      { color: isSelected ? colors.lavenderText : colors.textMuted },
                     ]}
                   >
                     {dayGroup.day}
@@ -290,7 +297,7 @@ export default function TimetableScreen() {
                   <Text
                     style={[
                       styles.dateNumber,
-                      { color: isSelected ? colors.primary : '#ffffff' },
+                      { color: isSelected ? colors.text : colors.textSecondary },
                     ]}
                   >
                     {dayGroup.date}
@@ -298,12 +305,12 @@ export default function TimetableScreen() {
 
                   {/* Dots indicator: has classes or today */}
                   <View style={styles.dotRow}>
-                    {dayGroup.isToday && <View style={styles.todayIndicatorDot} />}
+                    {dayGroup.isToday && <View style={[styles.todayIndicatorDot, { backgroundColor: colors.peachText }]} />}
                     {hasClasses && (
                       <View
                         style={[
                           styles.classIndicatorDot,
-                          isSelected && { backgroundColor: colors.primary },
+                          { backgroundColor: isSelected ? colors.lavenderText : colors.textMuted },
                         ]}
                       />
                     )}
@@ -328,7 +335,7 @@ export default function TimetableScreen() {
               <View style={styles.daySection}>
                 {/* Attendance Progress Bar */}
                 {currentDayGroup.totalClasses > 0 && (
-                  <View style={[styles.progressBarBg, { backgroundColor: colors.cardBorder }]}>
+                  <View style={[styles.progressBarBg, { backgroundColor: fill }]}>
                     <View
                       style={[
                         styles.progressBarFill,
@@ -336,7 +343,7 @@ export default function TimetableScreen() {
                           width: `${Math.round(
                             (currentDayGroup.attendedCount / currentDayGroup.totalClasses) * 100
                           )}%`,
-                          backgroundColor: '#10b981',
+                          backgroundColor: colors.mintText,
                         },
                       ]}
                     />
@@ -345,34 +352,26 @@ export default function TimetableScreen() {
 
               {/* Class List */}
               {!hasJoinedClass ? (
-                <View style={styles.emptyDay}>
-                  <GraduationCap size={44} color={colors.primary} style={{ marginBottom: 10 }} />
-                  <Text style={[styles.emptyDayText, { color: colors.text }]}>No Classroom Joined</Text>
-                  <Text style={[styles.emptyDaySub, { color: colors.textSecondary }]}>
-                    Your timetable is currently empty. Enter the access code from your Course Rep to access your lecture schedule.
+                <View style={[styles.emptyDay, styles.emptyDayCard, { backgroundColor: colors.lavender }]}>
+                  <GraduationCap size={30} color={colors.lavenderText} style={{ marginBottom: 12 }} />
+                  <Text style={[styles.emptyDayText, { color: colors.text }]}>Your week, at a glance</Text>
+                  <Text style={[styles.emptyDaySub, { color: colors.lavenderText }]}>
+                    Enter the class code from your Course Rep to see your lecture schedule.
                   </Text>
-                  <TouchableOpacity
-                    style={{
-                      marginTop: 16,
-                      backgroundColor: colors.primary,
-                      paddingHorizontal: 20,
-                      paddingVertical: 12,
-                      borderRadius: 14,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                    }}
+                  <TouchableOpacity accessibilityRole="button"
+                    style={[styles.pillBtn, { backgroundColor: colors.primary }]}
                     onPress={() => setClassModalVisible(true)}
                   >
-                    <KeyRound size={16} color="#ffffff" style={{ marginRight: 8 }} />
-                    <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 13.5 }}>Enter Class Access Code</Text>
+                    <KeyRound size={15} color={colors.onPrimary} style={{ marginRight: 8 }} />
+                    <Text style={[styles.pillBtnText, { color: colors.onPrimary }]}>Enter class code</Text>
                   </TouchableOpacity>
                 </View>
               ) : currentDayGroup.classes.length === 0 ? (
                 <View style={styles.emptyDay}>
-                  <Text style={styles.emptyDayIcon}>☕</Text>
-                  <Text style={[styles.emptyDayText, { color: colors.text }]}>No classes scheduled</Text>
+                  <Text style={styles.emptyDayIcon}>☁️</Text>
+                  <Text style={[styles.emptyDayText, { color: colors.text }]}>A quiet day</Text>
                   <Text style={[styles.emptyDaySub, { color: colors.textSecondary }]}>
-                    Take this time to study, revise notes, or take a break!
+                    No classes scheduled. Rest, revise, or go at your own pace.
                   </Text>
                 </View>
               ) : (
@@ -384,16 +383,12 @@ export default function TimetableScreen() {
                     const hasConflict = !!cls.conflictWith;
 
                     return (
-                      <TouchableOpacity
+                      <PressableScale accessibilityRole="button"
                         key={cls.id ? `${cls.id}-${idx}` : `class-${idx}`}
                         style={[
                           styles.classCard,
-                          {
-                            backgroundColor: colors.card,
-                            borderColor: monoBorder,
-                            borderWidth: StyleSheet.hairlineWidth,
-                          },
-                          isAttended && { opacity: 0.85 },
+                          softCard,
+                          isAttended && { opacity: 0.7 },
                         ]}
                         activeOpacity={0.85}
                         onPress={() => setSelectedClass(cls)}
@@ -417,15 +412,15 @@ export default function TimetableScreen() {
 
                             {/* Status Chip */}
                             {isOngoing ? (
-                              <View style={[styles.statusChip, styles.statusChipOngoing, { borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth }]}>
-                                <View style={styles.pulseDot} />
-                                <Text style={styles.statusTextOngoing}>
+                              <View style={[styles.statusChip, { backgroundColor: colors.mint }]}>
+                                <View style={[styles.pulseDot, { backgroundColor: colors.mintText }]} />
+                                <Text style={[styles.statusTextOngoing, { color: colors.mintText }]}>
                                   {cls.statusLabel || 'Ongoing'}
                                 </Text>
                               </View>
                             ) : isNextUp ? (
-                              <View style={[styles.statusChip, styles.statusChipNextUp, { borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth }]}>
-                                <Text style={styles.statusTextNextUp}>
+                              <View style={[styles.statusChip, { backgroundColor: colors.peach }]}>
+                                <Text style={[styles.statusTextNextUp, { color: colors.peachText }]}>
                                   {cls.statusLabel || 'Next Up'}
                                 </Text>
                               </View>
@@ -449,9 +444,9 @@ export default function TimetableScreen() {
 
                           {/* Conflict Alert Banner */}
                           {hasConflict && (
-                            <View style={[styles.conflictBanner, { borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth }]}>
-                              <AlertTriangle size={12} color="#b45309" />
-                              <Text style={styles.conflictText} numberOfLines={1}>
+                            <View style={[styles.conflictBanner, { backgroundColor: colors.peach }]}>
+                              <AlertTriangle size={12} color={colors.peachText} />
+                              <Text style={[styles.conflictText, { color: colors.peachText }]} numberOfLines={1}>
                                 Time conflict with {cls.conflictWith}
                               </Text>
                             </View>
@@ -459,20 +454,20 @@ export default function TimetableScreen() {
                         </View>
 
                         {/* Attendance Toggle Checkbox */}
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={[
                             styles.attendanceBtn,
-                            isAttended && styles.attendanceBtnChecked,
+                            isAttended && [styles.attendanceBtnChecked, { backgroundColor: colors.mint }],
                           ]}
                           onPress={() => handleToggleAttendance(cls.id)}
                           activeOpacity={0.7}
                         >
                           <CheckCircle2
                             size={20}
-                            color={isAttended ? '#ffffff' : colors.textMuted}
+                            color={isAttended ? colors.mintText : colors.textMuted}
                           />
                         </TouchableOpacity>
-                      </TouchableOpacity>
+                      </PressableScale>
                     );
                   })}
                 </View>
@@ -485,38 +480,34 @@ export default function TimetableScreen() {
 
       {/* Floating Add Class Button (Reps Only) */}
       {role === 'rep' && (
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add"
           style={[
             styles.fabBtn,
             {
               bottom: Math.max(insets.bottom, 12) + 148,
-              backgroundColor: '#ffffff',
-              borderColor: monoBorder,
-              borderWidth: StyleSheet.hairlineWidth,
+              backgroundColor: colors.primary,
             },
           ]}
           activeOpacity={0.85}
           onPress={() => router.push('/edit-timetable')}
         >
-          <Plus size={26} color="#0f172a" strokeWidth={2.5} />
+          <Plus size={24} color={colors.onPrimary} strokeWidth={2.2} />
         </TouchableOpacity>
       )}
 
       {/* ─── Class Details Bottom Sheet Modal ─────────────────────────────── */}
-      <Modal
+      <PopModal
         visible={!!selectedClass}
-        transparent
-        animationType="slide"
         onRequestClose={() => setSelectedClass(null)}
       >
         <View style={styles.modalOverlay}>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={styles.modalBackdrop}
             activeOpacity={1}
             onPress={() => setSelectedClass(null)}
           />
           {selectedClass && (
-            <View style={[styles.modalSheet, { backgroundColor: colors.card, borderTopColor: monoBorder, borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0 }]}>
+            <PopCard style={[styles.modalSheet, { backgroundColor: colors.card }]}>
               {/* Drag Handle */}
               <View style={[styles.modalHandle, { backgroundColor: colors.cardBorder }]} />
 
@@ -528,7 +519,7 @@ export default function TimetableScreen() {
                     {selectedClass.title}
                   </Text>
                 </View>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close"
                   style={styles.modalCloseBtn}
                   onPress={() => setSelectedClass(null)}
                 >
@@ -545,23 +536,23 @@ export default function TimetableScreen() {
                 </View>
 
                 {selectedClass.status === 'ongoing' && (
-                  <View style={[styles.statusChip, styles.statusChipOngoing, { borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth }]}>
-                    <View style={styles.pulseDot} />
-                    <Text style={styles.statusTextOngoing}>Ongoing Right Now</Text>
+                  <View style={[styles.statusChip, { backgroundColor: colors.mint }]}>
+                    <View style={[styles.pulseDot, { backgroundColor: colors.mintText }]} />
+                    <Text style={[styles.statusTextOngoing, { color: colors.mintText }]}>Happening now</Text>
                   </View>
                 )}
 
                 {selectedClass.isAttended && (
-                  <View style={[styles.statusChip, styles.statusChipAttended, { borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth }]}>
-                    <Text style={styles.statusTextAttended}>Attended ✓</Text>
+                  <View style={[styles.statusChip, { backgroundColor: colors.mint }]}>
+                    <Text style={[styles.statusTextAttended, { color: colors.mintText }]}>Attended ✓</Text>
                   </View>
                 )}
               </View>
 
               {/* Details List */}
-              <View style={[styles.modalDetailsBox, { borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth }]}>
+              <View style={[styles.modalDetailsBox, { backgroundColor: fill }]}>
                 <View style={styles.modalDetailRow}>
-                  <Clock size={16} color={colors.primary} />
+                  <Clock size={16} color={colors.lavenderText} />
                   <Text style={[styles.modalDetailText, { color: colors.text }]}>
                     {selectedClass.time}
                   </Text>
@@ -570,7 +561,7 @@ export default function TimetableScreen() {
                 <View style={[styles.modalDetailDivider, { backgroundColor: colors.cardBorder }]} />
 
                 <View style={styles.modalDetailRow}>
-                  <MapPin size={16} color="#ef4444" />
+                  <MapPin size={16} color={colors.peachText} />
                   <Text style={[styles.modalDetailText, { color: colors.text }]}>
                     {selectedClass.location || 'Location TBA'}
                   </Text>
@@ -579,9 +570,9 @@ export default function TimetableScreen() {
 
               {/* Conflict Alert if any */}
               {selectedClass.conflictWith && (
-                <View style={[styles.modalConflictCard, { borderColor: monoBorder, borderWidth: StyleSheet.hairlineWidth }]}>
-                  <AlertTriangle size={16} color="#b45309" />
-                  <Text style={styles.modalConflictText}>
+                <View style={[styles.modalConflictCard, { backgroundColor: colors.peach }]}>
+                  <AlertTriangle size={16} color={colors.peachText} />
+                  <Text style={[styles.modalConflictText, { color: colors.peachText }]}>
                     Warning: This class overlaps with {selectedClass.conflictWith}.
                   </Text>
                 </View>
@@ -589,26 +580,26 @@ export default function TimetableScreen() {
 
               {/* Action Buttons */}
               <View style={styles.modalActionCol}>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[
                     styles.primaryModalBtn,
                     selectedClass.isAttended
-                      ? { backgroundColor: '#10b981' }
+                      ? { backgroundColor: colors.mint }
                       : { backgroundColor: colors.primary },
                   ]}
                   onPress={() => handleToggleAttendance(selectedClass.id)}
                   activeOpacity={0.8}
                 >
-                  <CheckCircle2 size={18} color="#ffffff" style={{ marginRight: 8 }} />
-                  <Text style={styles.primaryModalBtnText}>
-                    {selectedClass.isAttended ? 'Marked as Attended ✓' : 'Mark as Attended'}
+                  <CheckCircle2 size={18} color={selectedClass.isAttended ? colors.mintText : colors.onPrimary} style={{ marginRight: 8 }} />
+                  <Text style={[styles.primaryModalBtnText, { color: selectedClass.isAttended ? colors.mintText : colors.onPrimary }]}>
+                    {selectedClass.isAttended ? 'Attended ✓' : 'Mark as attended'}
                   </Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[
                     styles.secondaryModalBtn,
-                    { backgroundColor: isDarkMode ? '#1a1a1a' : '#f1f5f9' },
+                    { backgroundColor: fill },
                   ]}
                   onPress={() => {
                     setSelectedClass(null);
@@ -618,16 +609,16 @@ export default function TimetableScreen() {
                 >
                   <FileText size={16} color={colors.text} style={{ marginRight: 8 }} />
                   <Text style={[styles.secondaryModalBtnText, { color: colors.text }]}>
-                    View Course Materials
+                    Course materials
                   </Text>
                   <ChevronRight size={16} color={colors.textMuted} style={{ marginLeft: 'auto' }} />
                 </TouchableOpacity>
 
                 {role === 'rep' && (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[
                       styles.secondaryModalBtn,
-                      { backgroundColor: isDarkMode ? '#1e293b' : '#eff6ff' },
+                      { backgroundColor: colors.lavender },
                     ]}
                     onPress={() => {
                       const classIdToEdit = selectedClass.id;
@@ -639,18 +630,18 @@ export default function TimetableScreen() {
                     }}
                     activeOpacity={0.8}
                   >
-                    <Edit3 size={16} color={colors.primary} style={{ marginRight: 8 }} />
-                    <Text style={[styles.secondaryModalBtnText, { color: colors.primary }]}>
-                      Edit Class
+                    <Edit3 size={16} color={colors.lavenderText} style={{ marginRight: 8 }} />
+                    <Text style={[styles.secondaryModalBtnText, { color: colors.lavenderText }]}>
+                      Edit class
                     </Text>
-                    <ChevronRight size={16} color={colors.primary} style={{ marginLeft: 'auto' }} />
+                    <ChevronRight size={16} color={colors.lavenderText} style={{ marginLeft: 'auto' }} />
                   </TouchableOpacity>
                 )}
               </View>
-            </View>
+            </PopCard>
           )}
         </View>
-      </Modal>
+      </PopModal>
 
       {/* Class Access Code Modal for Instant Enrollment */}
       <ClassAccessModal
@@ -664,452 +655,3 @@ export default function TimetableScreen() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  pageContainer: {
-    flex: 1,
-  },
-  topHeaderCut: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingBottom: 12,
-  },
-  monthHeader: {
-    width: 98,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-  },
-  monthText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  topHeaderRight: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingRight: 18,
-    paddingLeft: 8,
-  },
-  splitLayout: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-
-  /* Left Floating Lecture Days Pill */
-  sidebarPill: {
-    width: 74,
-    marginLeft: 12,
-    marginTop: 12,
-    borderRadius: 37,
-    backgroundColor: '#2563eb',
-    alignItems: 'center',
-    paddingVertical: 10,
-    overflow: 'hidden',
-    shadowOpacity: 0.22,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 6,
-  },
-  sidebarScroll: {
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 4,
-  },
-  dayPill: {
-    width: 58,
-    height: 68,
-    borderRadius: 29,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
-  },
-  dayPillActive: {
-    backgroundColor: '#ffffff',
-    shadowColor: '#000000',
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-  dayName: {
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  dateNumber: {
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  dotRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    marginTop: 3,
-  },
-  todayIndicatorDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#fbbf24',
-  },
-  classIndicatorDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#ffffff',
-  },
-
-  /* Right Main Content Area */
-  mainContent: {
-    flex: 1,
-  },
-  eventsScrollView: {
-    flex: 1,
-  },
-  eventsContent: {
-    paddingHorizontal: 14,
-    paddingTop: 14,
-  },
-  daySection: {
-    marginBottom: 24,
-  },
-  daySectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  daySectionTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  progressSubtitle: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  progressBarBg: {
-    height: 5,
-    borderRadius: 2.5,
-    overflow: 'hidden',
-    marginBottom: 16,
-    marginTop: 6,
-  },
-  progressBarFill: {
-    height: '100%',
-    borderRadius: 2.5,
-  },
-  todayBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  todayBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-
-  /* Class Event Items */
-  classList: {
-    gap: 12,
-  },
-  classCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 18,
-    padding: 14,
-    shadowColor: '#64748b',
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 1,
-  },
-  colorBar: {
-    width: 5,
-    height: 48,
-    borderRadius: 2.5,
-    marginRight: 12,
-  },
-  classDetails: {
-    flex: 1,
-    marginRight: 8,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-    gap: 6,
-  },
-  classTitle: {
-    fontSize: 14.5,
-    fontWeight: '800',
-    flex: 1,
-  },
-  titleAttended: {
-    textDecorationLine: 'line-through',
-    opacity: 0.7,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 2,
-  },
-  classTime: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  classLocation: {
-    fontSize: 11.5,
-    fontWeight: '500',
-  },
-
-  /* Status Chips */
-  statusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    gap: 4,
-  },
-  statusChipOngoing: {
-    backgroundColor: '#ecfdf5',
-    borderColor: '#a7f3d0',
-    borderWidth: 1,
-  },
-  statusTextOngoing: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#059669',
-  },
-  statusChipNextUp: {
-    backgroundColor: '#fef3c7',
-    borderColor: '#fde68a',
-    borderWidth: 1,
-  },
-  statusTextNextUp: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#d97706',
-  },
-  statusChipAttended: {
-    backgroundColor: '#f0fdf4',
-    borderColor: '#bbf7d0',
-    borderWidth: 1,
-  },
-  statusTextAttended: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#16a34a',
-  },
-  pulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#10b981',
-  },
-
-  /* Conflict Alert */
-  conflictBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#fffbeb',
-    borderColor: '#fef3c7',
-    borderWidth: 1,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    marginTop: 6,
-    gap: 4,
-  },
-  conflictText: {
-    fontSize: 10.5,
-    color: '#b45309',
-    fontWeight: '600',
-    flex: 1,
-  },
-
-  /* Attendance Checkbox */
-  attendanceBtn: {
-    padding: 6,
-    borderRadius: 16,
-  },
-  attendanceBtnChecked: {
-    backgroundColor: '#10b981',
-    borderRadius: 16,
-    padding: 4,
-  },
-
-  /* Floating Add Class Button */
-  fabBtn: {
-    position: 'absolute',
-    bottom: 140,
-    right: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
-    borderWidth: 1,
-  },
-
-  /* Empty Day State */
-  emptyDay: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 50,
-    paddingHorizontal: 20,
-  },
-  emptyDayIcon: {
-    fontSize: 36,
-    marginBottom: 8,
-  },
-  emptyDayText: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  emptyDaySub: {
-    fontSize: 12.5,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-
-  /* Modal Bottom Sheet */
-  modalOverlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  modalBackdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-  },
-  modalSheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingBottom: Platform.OS === 'ios' ? 40 : 24,
-    paddingTop: 12,
-  },
-  modalHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginBottom: 16,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-  },
-  modalTitleWrap: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  modalColorDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    flex: 1,
-  },
-  modalCloseBtn: {
-    padding: 4,
-    marginLeft: 8,
-  },
-  modalPillRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 10,
-    marginBottom: 14,
-  },
-  typePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  typePillText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  modalDetailsBox: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 14,
-    marginBottom: 14,
-  },
-  modalDetailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  modalDetailText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    flex: 1,
-  },
-  modalDetailDivider: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: 10,
-  },
-  modalConflictCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#fffbeb',
-    borderColor: '#fde68a',
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 14,
-    gap: 8,
-  },
-  modalConflictText: {
-    fontSize: 12,
-    color: '#b45309',
-    fontWeight: '600',
-    flex: 1,
-  },
-  modalActionCol: {
-    gap: 10,
-  },
-  primaryModalBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 14,
-  },
-  primaryModalBtnText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  secondaryModalBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 14,
-  },
-  secondaryModalBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-});

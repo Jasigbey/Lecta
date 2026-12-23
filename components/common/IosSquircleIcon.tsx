@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, StyleSheet, ActivityIndicator, StyleProp, ViewStyle } from 'react-native';
+import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
+import { LogoSpinner } from './LogoSpinner';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 
 export type SquircleIconName =
@@ -35,12 +36,29 @@ export type SquircleIconName =
   | 'check-circle'
   | 'calendar'
   | 'dashboard'
+  | 'home'
   | 'timetable'
   | 'settings'
   | 'newspaper'
   | 'megaphone'
   | 'upload'
   | 'alert';
+
+export const HOME_ROOF_PROPS = {
+  d: 'M3 10.6L12 3.3L21 10.6',
+  strokeWidth: 2.2,
+};
+
+export const HOME_BODY_PATH =
+  'M12 6.2L5.2 11.7V19.2Q5.2 21 7 21H9.7V15.8H14.3V21H17Q18.8 21 18.8 19.2V11.7Z';
+
+export const CHAT_BUBBLE_STROKE_WIDTH = 1.65;
+
+export const CHAT_FRONT_BUBBLE_PATH =
+  'M9.2 4.6C12.95 4.6 15.8 7.05 15.8 10.15C15.8 13.25 12.95 15.7 9.2 15.7C8.1 15.7 7.05 15.48 6.15 15.1L3.4 17.3L3.85 13.85C3.05 12.82 2.6 11.54 2.6 10.15C2.6 7.05 5.45 4.6 9.2 4.6Z';
+
+export const CHAT_BACK_BUBBLE_PATH =
+  'M16.8 8.95C19.65 9.45 21.5 11.55 21.5 14.05C21.5 15.22 21.08 16.28 20.38 17.15L20.75 20.2L18.1 18.35C17.25 18.68 16.25 18.88 15.15 18.88C13.05 18.88 11.2 17.92 10.2 16.5';
 
 interface IosSquircleIconProps {
   name: SquircleIconName;
@@ -52,6 +70,7 @@ interface IosSquircleIconProps {
   size?: number;
   loading?: boolean;
   style?: StyleProp<ViewStyle>;
+  children?: React.ReactNode;
 }
 
 /**
@@ -68,13 +87,17 @@ export function IosSquircleIcon({
   size = 34,
   loading = false,
   style,
+  children,
 }: IosSquircleIconProps) {
   const iconSize = Math.round(size * 0.64);
   const borderRadius = shape === 'circle' ? size / 2 : Math.round(size * 0.25);
 
   const renderGlyph = () => {
+    if (children) {
+      return children;
+    }
     if (loading) {
-      return <ActivityIndicator size="small" color={iconColor} />;
+      return <LogoSpinner size="small" color={iconColor} />;
     }
 
     switch (name) {
@@ -197,8 +220,20 @@ export function IosSquircleIcon({
         return (
           <Svg width={iconSize} height={iconSize} viewBox="0 0 24 24">
             <Path
-              fill={iconColor}
-              d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H9.2l-3.7 3.2A.9.9 0 0 1 4 18.5V5.5Z"
+              d={CHAT_BACK_BUBBLE_PATH}
+              stroke={iconColor}
+              strokeWidth={CHAT_BUBBLE_STROKE_WIDTH}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+            <Path
+              d={CHAT_FRONT_BUBBLE_PATH}
+              stroke={iconColor}
+              strokeWidth={CHAT_BUBBLE_STROKE_WIDTH}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
             />
           </Svg>
         );
@@ -394,6 +429,21 @@ export function IosSquircleIcon({
             <Rect x="13.5" y="3" width="7.5" height="5.5" rx="2" fill={iconColor} />
             <Rect x="13.5" y="11.5" width="7.5" height="9.5" rx="2" fill={iconColor} />
             <Rect x="3" y="15.5" width="7.5" height="5.5" rx="2" fill={iconColor} />
+          </Svg>
+        );
+
+      case 'home':
+        return (
+          <Svg width={iconSize} height={iconSize} viewBox="0 0 24 24">
+            <Path
+              d={HOME_ROOF_PROPS.d}
+              stroke={iconColor}
+              strokeWidth={HOME_ROOF_PROPS.strokeWidth}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+            <Path fill={iconColor} d={HOME_BODY_PATH} />
           </Svg>
         );
 

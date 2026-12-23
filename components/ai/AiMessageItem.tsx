@@ -12,6 +12,8 @@ import {
 import { Copy, Check, AlertCircle, FileText, Share2, HelpCircle, Terminal } from 'lucide-react-native';
 import { ChatMessage } from '../../types/ai';
 import { sanitizeAiText } from '../../lib/gemini';
+import { BubbleDotsLoader } from '../common/BubbleDotsLoader';
+import { styles } from '../../styles/AiMessageItem.styles';
 
 interface AiMessageItemProps {
   message: ChatMessage;
@@ -240,7 +242,7 @@ export function AiMessageItem({
     try {
       await Share.share({
         message: message.text,
-        title: 'Lecta AI Study Note',
+        title: 'Echo AI Study Note',
       });
     } catch (_) {}
   };
@@ -262,8 +264,8 @@ export function AiMessageItem({
                   ? 'rgba(255, 255, 255, 0.25)'
                   : isDarkMode
                   ? '#262626'
-                  : '#e2e8f0',
-                color: isUser ? '#ffffff' : colors.primary,
+                  : '#ececef',
+                color: isUser ? colors.onPrimary : colors.primary,
               },
             ]}
           >
@@ -278,7 +280,7 @@ export function AiMessageItem({
             style={[
               styles.boldItalicText,
               extraStyle,
-              isUser ? styles.userMsgText : { color: colors.text },
+              isUser ? [styles.userMsgText, { color: colors.onPrimary }] : { color: colors.text },
             ]}
           >
             {token.text}
@@ -292,7 +294,7 @@ export function AiMessageItem({
             style={[
               styles.boldText,
               extraStyle,
-              isUser ? styles.userMsgText : { color: colors.text },
+              isUser ? [styles.userMsgText, { color: colors.onPrimary }] : { color: colors.text },
             ]}
           >
             {token.text}
@@ -306,7 +308,7 @@ export function AiMessageItem({
             style={[
               styles.italicText,
               extraStyle,
-              isUser ? styles.userMsgText : { color: colors.text },
+              isUser ? [styles.userMsgText, { color: colors.onPrimary }] : { color: colors.text },
             ]}
           >
             {token.text}
@@ -319,7 +321,7 @@ export function AiMessageItem({
           style={[
             styles.plainText,
             extraStyle,
-            isUser ? styles.userMsgText : { color: colors.text },
+            isUser ? [styles.userMsgText, { color: colors.onPrimary }] : { color: colors.text },
           ]}
         >
           {token.text}
@@ -349,7 +351,7 @@ export function AiMessageItem({
           block.level === 1 ? styles.h1 : block.level === 2 ? styles.h2 : styles.h3;
         return (
           <View key={index} style={styles.headingWrapper}>
-            <Text style={[styles.msgLine, headingStyle, { color: isUser ? '#ffffff' : colors.text }]}>
+            <Text style={[styles.msgLine, headingStyle, { color: isUser ? colors.onPrimary : colors.text }]}>
               {renderInline(block.text || '', isUser, headingStyle)}
             </Text>
           </View>
@@ -362,7 +364,7 @@ export function AiMessageItem({
             <Text
               style={[
                 styles.bulletDot,
-                { color: isUser ? 'rgba(255, 255, 255, 0.85)' : colors.primary },
+                { color: isUser ? colors.onPrimary : colors.primary },
               ]}
             >
               •
@@ -379,7 +381,7 @@ export function AiMessageItem({
             <Text
               style={[
                 styles.numberPrefix,
-                { color: isUser ? 'rgba(255, 255, 255, 0.85)' : colors.primary },
+                { color: isUser ? colors.onPrimary : colors.primary },
               ]}
             >
               {block.number}
@@ -397,11 +399,11 @@ export function AiMessageItem({
             style={[
               styles.quoteCard,
               {
-                borderLeftColor: isUser ? '#ffffff' : colors.primary,
+                borderLeftColor: isUser ? colors.onPrimary : colors.primary,
                 backgroundColor: isUser
                   ? 'rgba(255, 255, 255, 0.15)'
                   : isDarkMode
-                  ? 'rgba(59, 130, 246, 0.08)'
+                  ? 'rgba(115, 115, 115, 0.08)'
                   : '#f0f7ff',
               },
             ]}
@@ -417,7 +419,7 @@ export function AiMessageItem({
             style={[
               styles.codeCard,
               {
-                backgroundColor: isDarkMode ? '#0a0a0a' : '#f8fafc',
+                backgroundColor: isDarkMode ? '#0a0a0a' : '#f6f6f8',
                 borderColor: colors.cardBorder,
               },
             ]}
@@ -431,7 +433,7 @@ export function AiMessageItem({
               </View>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.codeScroll}>
-              <Text style={[styles.codeText, { color: isDarkMode ? '#f5f5f5' : '#1e293b' }]}>
+              <Text style={[styles.codeText, { color: isDarkMode ? '#f5f5f5' : '#26262d' }]}>
                 {block.code}
               </Text>
             </ScrollView>
@@ -460,7 +462,7 @@ export function AiMessageItem({
                     isHeader && [
                       styles.tableHeaderRow,
                       {
-                        backgroundColor: isDarkMode ? '#171717' : '#f1f5f9',
+                        backgroundColor: isDarkMode ? '#171717' : '#f4f4f7',
                         borderBottomColor: colors.cardBorder,
                       },
                     ],
@@ -514,8 +516,8 @@ export function AiMessageItem({
                 />
               ) : (
                 <View style={styles.userDocBadge}>
-                  <FileText size={18} color="#ffffff" />
-                  <Text style={styles.userDocName} numberOfLines={1}>
+                  <FileText size={18} color={colors.onPrimary} />
+                  <Text style={[styles.userDocName, { color: colors.onPrimary }]} numberOfLines={1}>
                     {message.attachment.name}
                   </Text>
                 </View>
@@ -569,16 +571,18 @@ export function AiMessageItem({
             },
           ]}
         >
-          <AlertCircle size={18} color="#ef4444" style={styles.errorIcon} />
+          <AlertCircle size={18} color="#e0605a" style={styles.errorIcon} />
           <Text style={[styles.errorText, { color: isDarkMode ? '#fca5a5' : '#b91c1c' }]}>
             {message.text}
           </Text>
         </View>
       ) : !message.text ? (
         <View style={styles.thinkingRow}>
-          <Text style={[styles.thinkingText, { color: colors.textSecondary }]}>
-            Thinking...
-          </Text>
+          <BubbleDotsLoader
+            dotColor={colors.primary}
+            bubbleBackgroundColor={isDarkMode ? colors.card : '#f4f4f7'}
+            borderColor={colors.cardBorder}
+          />
         </View>
       ) : (
         <View style={styles.aiTextContainer}>
@@ -593,20 +597,20 @@ export function AiMessageItem({
           </Text>
           {!message.isError && (
             <View style={styles.actionsRow}>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => onCopy(message)}
                 style={styles.actionBtn}
                 hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                 accessibilityLabel="Copy response"
               >
                 {copiedId === message.id ? (
-                  <Check size={14} color="#16a34a" />
+                  <Check size={14} color="#3f9f86" />
                 ) : (
                   <Copy size={14} color={colors.textMuted} />
                 )}
               </TouchableOpacity>
 
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={handleShare}
                 style={styles.actionBtn}
                 hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
@@ -616,7 +620,7 @@ export function AiMessageItem({
               </TouchableOpacity>
 
               {onQuizMe && message.text.length > 80 && (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   onPress={() => onQuizMe(message.text)}
                   style={[
                     styles.quizPill,
@@ -637,306 +641,3 @@ export function AiMessageItem({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  userRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: 16,
-    width: '100%',
-  },
-  userBubble: {
-    maxWidth: '82%',
-    paddingHorizontal: 16,
-    paddingTop: 11,
-    paddingBottom: 9,
-    borderRadius: 18,
-    borderBottomRightRadius: 4,
-  },
-  userFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    marginTop: 4,
-  },
-  aiRow: {
-    width: '100%',
-    alignItems: 'flex-start',
-    marginBottom: 22,
-  },
-  aiTextContainer: {
-    width: '100%',
-  },
-  thinkingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 4,
-  },
-  thinkingText: {
-    fontSize: 14,
-    fontStyle: 'italic',
-  },
-  paragraphSpacer: {
-    height: 10,
-  },
-  divider: {
-    height: 1,
-    width: '100%',
-    marginVertical: 12,
-  },
-  headingWrapper: {
-    marginTop: 10,
-    marginBottom: 4,
-  },
-  h1: {
-    fontSize: 18.5,
-    fontWeight: '800',
-    lineHeight: 26,
-  },
-  h2: {
-    fontSize: 17,
-    fontWeight: '700',
-    lineHeight: 25,
-  },
-  h3: {
-    fontSize: 15.5,
-    fontWeight: '700',
-    lineHeight: 23,
-  },
-  msgLine: {
-    fontSize: 15,
-    lineHeight: 23,
-    marginBottom: 2,
-    letterSpacing: 0.1,
-  },
-  userMsgText: {
-    color: '#ffffff',
-  },
-  plainText: {
-    fontSize: 15,
-    lineHeight: 23,
-  },
-  boldText: {
-    fontWeight: '700',
-  },
-  italicText: {
-    fontStyle: 'italic',
-  },
-  boldItalicText: {
-    fontWeight: '700',
-    fontStyle: 'italic',
-  },
-  inlineCode: {
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    fontSize: 13.5,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 5,
-    fontWeight: '600',
-  },
-  bulletRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 4,
-    paddingLeft: 4,
-  },
-  bulletDot: {
-    fontSize: 17,
-    lineHeight: 23,
-    marginRight: 8,
-    fontWeight: '700',
-  },
-  bulletText: {
-    flex: 1,
-  },
-  numberedRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 4,
-    paddingLeft: 4,
-  },
-  numberPrefix: {
-    fontSize: 14.5,
-    lineHeight: 23,
-    marginRight: 6,
-    fontWeight: '700',
-    minWidth: 20,
-  },
-  quoteCard: {
-    borderLeftWidth: 3.5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 6,
-    marginVertical: 6,
-  },
-  codeCard: {
-    borderWidth: 1,
-    borderRadius: 10,
-    marginVertical: 8,
-    overflow: 'hidden',
-    width: '100%',
-  },
-  codeHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-  },
-  codeHeaderTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  codeLangText: {
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  codeScroll: {
-    padding: 12,
-  },
-  codeText: {
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  tableCard: {
-    borderWidth: 1,
-    borderRadius: 10,
-    marginVertical: 8,
-    overflow: 'hidden',
-    width: '100%',
-  },
-  tableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-  },
-  tableHeaderRow: {
-    borderBottomWidth: 1,
-  },
-  tableDividerRow: {
-    borderBottomWidth: 0.75,
-  },
-  tableCellWrapper: {
-    flex: 1,
-    paddingHorizontal: 4,
-  },
-  tableCellText: {
-    fontSize: 13.5,
-    lineHeight: 19,
-  },
-  tableHeaderCellText: {
-    fontWeight: '700',
-    fontSize: 13.5,
-  },
-  aiFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 8,
-  },
-  timeText: {
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  userTimeText: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: 'rgba(255, 255, 255, 0.7)',
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  actionBtn: {
-    padding: 4,
-  },
-  quizPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginLeft: 4,
-  },
-  quizPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  attachmentWrapper: {
-    marginBottom: 6,
-  },
-  userImage: {
-    width: 200,
-    height: 145,
-    borderRadius: 12,
-    marginBottom: 4,
-  },
-  userDocBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 8,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    marginBottom: 4,
-  },
-  userDocName: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#ffffff',
-    flex: 1,
-  },
-  aiAttachmentWrapper: {
-    marginBottom: 8,
-    width: '100%',
-  },
-  aiImage: {
-    width: '100%',
-    height: 220,
-    borderRadius: 12,
-    marginBottom: 6,
-  },
-  aiDocBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: 6,
-  },
-  aiDocName: {
-    fontSize: 13,
-    fontWeight: '700',
-    flex: 1,
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    width: '100%',
-    marginBottom: 6,
-  },
-  errorIcon: {
-    marginTop: 2,
-  },
-  errorText: {
-    fontSize: 14,
-    lineHeight: 20,
-    flex: 1,
-    fontWeight: '500',
-  },
-});

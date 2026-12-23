@@ -16,11 +16,11 @@ export interface ContactItem {
 }
 
 const CONTACT_COLORS = [
-  { bg: '#dbeafe', text: '#1d4ed8' },
-  { bg: '#e0e7ff', text: '#4338ca' },
-  { bg: '#dcfce7', text: '#15803d' },
-  { bg: '#ffedd5', text: '#c2410c' },
-  { bg: '#f3e8ff', text: '#6b21a8' },
+  { bg: '#e5e5e5', text: '#171717' },
+  { bg: '#d4d4d4', text: '#262626' },
+  { bg: '#f4f4f5', text: '#404040' },
+  { bg: '#e5e5e5', text: '#525252' },
+  { bg: '#f4f4f5', text: '#0a0a0a' },
 ];
 
 function getInitials(name: string): string {

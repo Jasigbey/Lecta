@@ -5,11 +5,12 @@ import {
   TouchableOpacity,
   StyleSheet,
   StatusBar,
-  ActivityIndicator,
   Platform,
   Alert,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { LogoSpinner } from '../components/common/LogoSpinner';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing } from 'react-native-reanimated';
 import {
   ChevronLeft,
   HardDrive,
@@ -19,10 +20,12 @@ import {
   ExternalLink,
   Trash2,
   X,
+  Sparkles,
 } from 'lucide-react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as LegacyFS from 'expo-file-system/legacy';
 import { useTheme } from '../context/ThemeContext';
+import { isPrivateRef, useResolvedUrl } from '../lib/chat-files';
 import { IosSquircleIcon } from '../components/common/IosSquircleIcon';
 import { CircularDownloadProgress } from '../components/common/CircularDownloadProgress';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
@@ -33,6 +36,10 @@ import {
   shareRemoteFile,
 } from '../lib/file-viewer';
 import { openLink } from '../lib/open-link';
+import { HeaderButton } from '../components/common/HeaderButton';
+import { log } from '../lib/logger';
+import { toStudyMaterial } from '../lib/study-materials';
+import { DEFAULT_STUDY_COUNT, getPreferredStudyCount } from '../lib/study';
 
 let NativeWebView: any = null;
 if (Platform.OS !== 'web') {
@@ -53,11 +60,14 @@ export default function DocumentReaderScreen() {
   }>();
 
   const docId = params.docId || 'doc';
-  const rawUrl = params.url || '';
+  // Private files are opened through a short-lived signed link.
+  const storedUrl = params.url || '';
+  const signedUrl = useResolvedUrl(storedUrl);
+  const rawUrl = signedUrl ?? (isPrivateRef(storedUrl) ? '' : storedUrl);
   const filename = params.name || 'Document';
   const courseCode = params.courseCode || 'COURSE';
-  const courseColor = params.courseColor || '#2563eb';
-  const courseBgColor = params.courseBgColor || '#eff6ff';
+  const courseColor = params.courseColor || '#171717';
+  const courseBgColor = params.courseBgColor || '#f4f4f5';
   const fileSize = params.size || '';
 
   const { colors, isDarkMode } = useTheme();
@@ -80,10 +90,105 @@ export default function DocumentReaderScreen() {
 
   const webViewRef = useRef<any>(null);
 
+  // Collapsing chrome. The header slides away with a transform and the WebView is moved by the
+  // same amount, so the WebView is NEVER resized (resizing it mid-scroll is what caused jitter).
+  const chromeHidden = useSharedValue(0); // 0 = shown, 1 = hidden
+  const [chromeH, setChromeH] = useState(0);
+  const [barHidden, setBarHidden] = useState(false);
+  const topInset = useSafeAreaInsets().top;
+  // Slide far enough to leave the screen entirely (header + status strip + status-bar area).
+  const shift = chromeH + topInset;
+  const hiddenRef = useRef(false);
+  const travel = useRef(0); // scroll distance accumulated in the current direction
+  const lockUntil = useRef(0);
+  const lastNativeY = useRef(0);
+
+  /**
+   * Single entry point. Always fed with a per-source DELTA (never a diff between two different
+   * scrollers), so mixing sources can't produce bogus jumps that flip the header back and forth.
+   */
+  const handleScroll = useRef((delta: number, y: number, atEnd: boolean) => {
+    const now = Date.now();
+    if (now < lockUntil.current) {
+      travel.current = 0;
+      return;
+    }
+    if (delta === 0) return;
+    if (Math.sign(delta) !== Math.sign(travel.current)) travel.current = 0;
+    travel.current += delta;
+
+    let hide = hiddenRef.current;
+    if (y <= 8) hide = false;
+    else if (travel.current > 32 && y > 80) hide = true;
+    // Don't treat the rubber-band bounce at the very bottom as "scroll up".
+    else if (travel.current < -24 && !atEnd) hide = false;
+
+    if (hide !== hiddenRef.current) {
+      hiddenRef.current = hide;
+      setBarHidden(hide);
+      travel.current = 0;
+      lockUntil.current = now + 450;
+      chromeHidden.value = withTiming(hide ? 1 : 0, { duration: 240, easing: Easing.out(Easing.cubic) });
+    }
+  }).current;
+  const chromeStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -shift * chromeHidden.value }],
+  }));
+  const viewerShiftStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -shift * chromeHidden.value }],
+  }));
+  // Android: scroll offsets come from the injected probe (RN's WebView has no onScroll there).
+  const onWebViewMessage = useRef((e: any) => {
+    if (Platform.OS === 'ios') return;
+    try {
+      const msg = JSON.parse(e.nativeEvent.data);
+      if (msg?.t === 'scroll' && typeof msg.d === 'number') {
+        handleScroll(msg.d, msg.y ?? 0, !!msg.end);
+      }
+    } catch {
+      // not one of our messages
+    }
+  }).current;
+  // iOS: native scroll view offsets (also works for PDFs, where page scripts don't run).
+  const onWebViewScroll = useRef((e: any) => {
+    if (Platform.OS !== 'ios') return;
+    const n = e?.nativeEvent;
+    const y = n?.contentOffset?.y;
+    if (typeof y !== 'number') return;
+    const delta = y - lastNativeY.current;
+    lastNativeY.current = y;
+    const atEnd =
+      !!n.contentSize && !!n.layoutMeasurement && y + n.layoutMeasurement.height >= n.contentSize.height - 4;
+    handleScroll(delta, y, atEnd);
+  }).current;
+  const scrollProbeJs =
+    "(function(){var last=new WeakMap();function s(e){var t=e&&e.target;var el=(t&&t!==document&&t.scrollTop!==undefined)?t:(document.scrollingElement||document.documentElement);var y=(el===document.scrollingElement||el===document.documentElement)?(window.pageYOffset||el.scrollTop||0):el.scrollTop;if(el.clientHeight<window.innerHeight*0.4)return;var prev=last.has(el)?last.get(el):y;last.set(el,y);var d=y-prev;if(Math.abs(d)<1)return;var end=(el.scrollHeight-el.clientHeight-y)<3;window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(JSON.stringify({t:'scroll',d:d,y:y,end:end}));}document.addEventListener('scroll',s,true);})();true;";
+
   // Determine file extension
   const ext = filename.split('.').pop()?.toLowerCase() || 'pdf';
   const isPdf = ext === 'pdf';
   const isOffice = ['pptx', 'ppt', 'docx', 'doc', 'xlsx', 'xls'].includes(ext);
+
+  // "Study this": only for files the study assistant can read (PDFs, images, text).
+  const studyMaterial = storedUrl
+    ? toStudyMaterial({ id: docId !== 'doc' ? docId : storedUrl, title: filename, file_url: storedUrl })
+    : null;
+  const canStudy = !!studyMaterial;
+  const startStudy = async () => {
+    if (!studyMaterial) return;
+    const count = await getPreferredStudyCount().catch(() => DEFAULT_STUDY_COUNT);
+    router.push({
+      pathname: '/study-session',
+      params: {
+        mode: 'lesson',
+        topic: courseCode,
+        count: String(count),
+        docId: studyMaterial.id,
+        docUrl: storedUrl,
+        docName: filename,
+      },
+    });
+  };
 
   // Check if saved in offline study vault on mount
   useEffect(() => {
@@ -91,7 +196,8 @@ export default function DocumentReaderScreen() {
       try {
         const map = await getOfflineFilesMap();
         const record = map[docId];
-        if (record?.localUri) {
+        // Guard against a stale/shared vault slot that points at a different file.
+        if (record?.localUri && (!record.filename || record.filename === filename)) {
           const info = await LegacyFS.getInfoAsync(record.localUri);
           if (info.exists) {
             setIsOfflineSaved(true);
@@ -105,7 +211,7 @@ export default function DocumentReaderScreen() {
                 });
                 setBase64Html(generateOfflinePdfHtml(b64, isDarkMode));
               } catch (e) {
-                console.error('Error reading base64 PDF:', e);
+                log.error('Error reading base64 PDF:', e);
               }
             }
             return;
@@ -114,11 +220,11 @@ export default function DocumentReaderScreen() {
         setIsOfflineSaved(false);
         setLocalUri(null);
       } catch (err) {
-        console.error('Offline check error:', err);
+        log.error('Offline check error:', err);
       }
     }
     checkOfflineStatus();
-  }, [docId, isPdf, isDarkMode]);
+  }, [docId, filename, isPdf, isDarkMode]);
 
   const handleToggleOffline = async (anchor?: PopoverAnchor | null) => {
     if (downloading) return;
@@ -164,17 +270,25 @@ export default function DocumentReaderScreen() {
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
-      <StatusBar barStyle={colors.statusBar} />
+      <StatusBar barStyle={colors.statusBar} hidden={barHidden} animated />
 
-      {/* Lecta Unified Header */}
+      <View style={styles.inner}>
+      <Animated.View
+        style={[styles.chrome, { backgroundColor: colors.background }, chromeStyle]}
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h > 0 && h !== chromeH) setChromeH(h);
+        }}
+      >
+      {/* Echo Unified Header */}
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
+        <HeaderButton accessibilityLabel="Go back"
           style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
           <ChevronLeft size={22} color={monoBg} />
-        </TouchableOpacity>
+        </HeaderButton>
 
         <View style={styles.headerCenter}>
           <View style={styles.headerMetaRow}>
@@ -185,9 +299,9 @@ export default function DocumentReaderScreen() {
               <Text style={[styles.extPillText, { color: colors.textSecondary }]}>{ext.toUpperCase()}</Text>
             </View>
             {isOfflineSaved && (
-              <View style={[styles.offlinePill, { backgroundColor: isDarkMode ? '#1c1c1e' : '#f1f5f9' }]}>
-                <CheckCircle2 size={10} color={monoBg} />
-                <Text style={[styles.offlinePillText, { color: monoBg }]}>Offline</Text>
+              <View style={[styles.offlinePill, { backgroundColor: isDarkMode ? '#1c1c1e' : '#f4f4f7' }]}>
+                <CheckCircle2 size={10} color={colors.mintText} />
+                <Text style={[styles.offlinePillText, { color: colors.mintText }]}>Offline</Text>
               </View>
             )}
           </View>
@@ -198,7 +312,7 @@ export default function DocumentReaderScreen() {
 
         {/* Header Right Actions (Settings-style Monochrome Squircle Icons) */}
         <View style={styles.headerActions}>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             onPress={(e) => handleToggleOffline(getAnchorFromEvent(e))}
             disabled={downloading}
             activeOpacity={0.75}
@@ -211,7 +325,7 @@ export default function DocumentReaderScreen() {
                 color={monoBg}
                 textColor={monoBg}
                 trackColor={isDarkMode ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.14)'}
-                backgroundColor={isDarkMode ? '#18181b' : '#f1f5f9'}
+                backgroundColor={isDarkMode ? '#1a1a1f' : '#f4f4f7'}
               />
             ) : (
               <IosSquircleIcon
@@ -223,7 +337,7 @@ export default function DocumentReaderScreen() {
             )}
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             onPress={handleShare}
             activeOpacity={0.75}
             hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
@@ -236,7 +350,7 @@ export default function DocumentReaderScreen() {
             />
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             onPress={() => openLink(rawUrl)}
             activeOpacity={0.75}
             hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
@@ -256,7 +370,7 @@ export default function DocumentReaderScreen() {
         style={[
           styles.statusBarWrap,
           {
-            backgroundColor: isDarkMode ? '#141414' : '#f8fafc',
+            backgroundColor: isDarkMode ? '#141414' : '#f6f6f8',
             borderBottomColor: colors.cardBorder,
           },
         ]}
@@ -278,17 +392,25 @@ export default function DocumentReaderScreen() {
         )}
       </View>
 
+      </Animated.View>
+
       {/* Main Document Content Area */}
-      <View style={[styles.viewerContainer, { backgroundColor: colors.background }]}>
+      <Animated.View
+        style={[
+          styles.viewerContainer,
+          { backgroundColor: colors.background, top: chromeH, bottom: -shift },
+          viewerShiftStyle,
+        ]}
+      >
         {/* Loading Spinner */}
         {loading && (
           <View style={[styles.loadingOverlay, { backgroundColor: colors.background }]}>
-            <ActivityIndicator size="large" color={monoBg} />
+            <LogoSpinner size="large" color={monoBg} />
             <Text style={[styles.loadingTitle, { color: colors.text }]}>
               Opening Document...
             </Text>
             <Text style={[styles.loadingSub, { color: colors.textSecondary }]}>
-              {isOfflineSaved ? 'Loading cached document from device storage' : 'Rendering pages in Lecta reader'}
+              {isOfflineSaved ? 'Loading cached document from device storage' : 'Rendering pages in Echo reader'}
             </Text>
           </View>
         )}
@@ -302,7 +424,7 @@ export default function DocumentReaderScreen() {
               The document couldn't be loaded directly. You can retry or open it in an external reader app.
             </Text>
             <View style={styles.errorActions}>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.retryBtn, { backgroundColor: monoBg }]}
                 onPress={() => {
                   setHasError(false);
@@ -314,7 +436,7 @@ export default function DocumentReaderScreen() {
                 <RefreshCw size={15} color={monoFg} />
                 <Text style={[styles.retryBtnText, { color: monoFg }]}>Retry</Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.externalBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
                 onPress={() => openLink(rawUrl)}
                 activeOpacity={0.8}
@@ -324,6 +446,9 @@ export default function DocumentReaderScreen() {
               </TouchableOpacity>
             </View>
           </View>
+        ) : !rawUrl ? (
+          /* Waiting for the signed link */
+          <View style={{ flex: 1 }} />
         ) : Platform.OS === 'web' ? (
           /* Web Native Iframe */
           <iframe
@@ -332,7 +457,7 @@ export default function DocumentReaderScreen() {
               width: '100%',
               height: '100%',
               border: 'none',
-              backgroundColor: isDarkMode ? '#000000' : '#f8fafc',
+              backgroundColor: colors.background,
             }}
             onLoad={() => setLoading(false)}
             onError={() => {
@@ -346,11 +471,15 @@ export default function DocumentReaderScreen() {
             ref={webViewRef}
             source={{ html: base64Html }}
             style={{ backgroundColor: colors.background }}
-            originWhitelist={['*']}
+            originWhitelist={['https://*', 'file://*', 'data:*', 'about:*', 'blob:*']}
             allowFileAccess={true}
-            allowUniversalAccessFromFileURLs={true}
+            allowUniversalAccessFromFileURLs={false}
+            mixedContentMode="never"
             scalesPageToFit={true}
             onLoadEnd={() => setLoading(false)}
+            onScroll={onWebViewScroll}
+            onMessage={onWebViewMessage}
+            injectedJavaScript={scrollProbeJs}
             onError={() => {
               setLoading(false);
               setHasError(true);
@@ -362,22 +491,40 @@ export default function DocumentReaderScreen() {
             ref={webViewRef}
             source={{ uri: getViewerUrl() }}
             style={{ backgroundColor: colors.background }}
-            originWhitelist={['*']}
+            originWhitelist={['https://*', 'file://*', 'data:*', 'about:*', 'blob:*']}
             allowFileAccess={true}
-            allowUniversalAccessFromFileURLs={true}
+            allowUniversalAccessFromFileURLs={false}
+            mixedContentMode="never"
             scalesPageToFit={true}
             javaScriptEnabled={true}
             domStorageEnabled={true}
             startInLoadingState={true}
             onLoadEnd={() => setLoading(false)}
+            onScroll={onWebViewScroll}
+            onMessage={onWebViewMessage}
+            injectedJavaScript={scrollProbeJs}
             onError={(e: any) => {
-              console.warn('WebView error:', e?.nativeEvent);
+              log.warn('WebView error:', e?.nativeEvent);
               setLoading(false);
               if (!localUri) setHasError(true);
             }}
           />
         ) : null}
-      </View>
+      </Animated.View>
+
+      {/* Quiz yourself on this document */}
+      {canStudy && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Make a lesson from this document"
+          activeOpacity={0.85}
+          onPress={startStudy}
+          style={[styles.studyFab, { backgroundColor: colors.primary, bottom: 20 }]}
+        >
+          <Sparkles size={17} color={colors.onPrimary} />
+          <Text style={[styles.studyFabText, { color: colors.onPrimary }]}>Study this</Text>
+        </TouchableOpacity>
+      )}
 
       <GlassActionModal
         visible={showRemoveConfirm}
@@ -390,7 +537,7 @@ export default function DocumentReaderScreen() {
             key: 'remove',
             label: 'Remove Offline',
             destructive: true,
-            icon: <Trash2 size={19} color="#ef4444" />,
+            icon: <Trash2 size={19} color="#e0605a" />,
             onPress: async () => {
               await deleteOfflineFile(docId);
               setIsOfflineSaved(false);
@@ -419,13 +566,14 @@ export default function DocumentReaderScreen() {
                 {
                   key: 'done',
                   label: 'Done',
-                  icon: <CheckCircle2 size={19} color="#10b981" />,
+                  icon: <CheckCircle2 size={19} color="#3f9f86" />,
                   onPress: () => setCompletionModal(null),
                 },
               ]
             : []
         }
       />
+      </View>
     </SafeAreaView>
   );
 }
@@ -434,8 +582,8 @@ export default function DocumentReaderScreen() {
  * Offline HTML PDF Renderer using PDF.js embedded canvas pipeline
  */
 function generateOfflinePdfHtml(base64Data: string, isDarkMode: boolean): string {
-  const bg = isDarkMode ? '#000000' : '#f8fafc';
-  const textColor = isDarkMode ? '#e4e4e7' : '#334155';
+  const bg = isDarkMode ? '#0e0e11' : '#f3f3f5';
+  const textColor = isDarkMode ? '#e4e4e7' : '#3f3f46';
 
   return `
 <!DOCTYPE html>
@@ -541,7 +689,7 @@ const styles = StyleSheet.create({
   backBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -562,7 +710,7 @@ const styles = StyleSheet.create({
   },
   coursePillText: {
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '600',
     letterSpacing: 0.5,
   },
   extPill: {
@@ -586,11 +734,11 @@ const styles = StyleSheet.create({
   offlinePillText: {
     fontSize: 9,
     fontWeight: '700',
-    color: '#059669',
+    color: '#2f7a66',
   },
   headerTitle: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   headerActions: {
     flexDirection: 'row',
@@ -600,7 +748,7 @@ const styles = StyleSheet.create({
   iconBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -624,12 +772,37 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: '#3b82f6',
+    backgroundColor: '#171717',
   },
 
+  inner: { flex: 1 },
+  studyFab: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 48,
+    paddingHorizontal: 22,
+    borderRadius: 24,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  studyFabText: { fontSize: 15.5, fontWeight: '700' },
+  chrome: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 5,
+  },
   viewerContainer: {
-    flex: 1,
-    position: 'relative',
+    position: 'absolute',
+    left: 0,
+    right: 0,
   },
   loadingOverlay: {
     position: 'absolute',
@@ -662,7 +835,7 @@ const styles = StyleSheet.create({
   },
   errorTitle: {
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: '600',
     marginBottom: 6,
   },
   errorSub: {
@@ -679,7 +852,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 999,

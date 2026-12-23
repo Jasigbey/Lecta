@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { BookOpen, HelpCircle, Calendar, Lightbulb, GraduationCap } from 'lucide-react-native';
+import { HelpCircle, Calendar, Lightbulb, GraduationCap } from 'lucide-react-native';
+import { Books3D as BookOpen } from '../common/Emoji3D';
 import { Course } from '../../lib/courses-data';
 
 interface QuickPromptsProps {
@@ -79,7 +80,7 @@ export function QuickPrompts({ onSelectPrompt, colors, courses = [] }: QuickProm
         {dynamicPrompts.map((item, idx) => {
           const IconComponent = item.icon;
           return (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               key={item.id ? `${item.id}-${idx}` : `prompt-${idx}`}
               style={[
                 styles.chip,
@@ -108,7 +109,6 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 12,
     fontWeight: '700',
-    textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 10,
   },

@@ -33,6 +33,11 @@ import { parseTimeToMinutes } from '../lib/timetable-engine';
 import { useCourses, Course } from '../lib/courses-data';
 import { CreateCourseModal } from '../components/courses/CreateCourseModal';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
+import { ArcSpinner } from '../components/common/ArcSpinner';
+import { HeaderButton } from '../components/common/HeaderButton';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
+import { styles } from '../styles/edit-timetable.styles';
 
 type ClassType = 'Lecture' | 'Lab' | 'Tutorial' | 'Test' | 'Other';
 type DayCode = 'MON' | 'TUE' | 'WED' | 'THU' | 'FRI' | 'SAT' | 'SUN';
@@ -71,11 +76,11 @@ const dayOptions = getDynamicDayOptions();
 const classTypeOptions: ClassType[] = ['Lecture', 'Lab', 'Tutorial', 'Test', 'Other'];
 
 const typeColors: Record<ClassType, string> = {
-  Lecture:  '#2563eb',
-  Lab:      '#10b981',
-  Tutorial: '#f59e0b',
-  Test:     '#ef4444',
-  Other:    '#64748b',
+  Lecture:  '#171717',
+  Lab:      '#3f9f86',
+  Tutorial: '#c8703c',
+  Test:     '#e0605a',
+  Other:    '#5f5f6b',
 };
 
 interface Entry {
@@ -122,7 +127,7 @@ async function fetchEditTimetableEntries(): Promise<Entry[]> {
       courseId: e.course_id || undefined,
       venue: venueText,
       instructor: instructorText,
-      color: e.courses?.accent_color || '#2563eb',
+      color: e.courses?.accent_color || '#171717',
       type: (e.class_type as ClassType) || 'Lecture',
     };
   });
@@ -136,6 +141,7 @@ export default function EditTimetableScreen() {
   const queryClient = useQueryClient();
   const { data: dbCourses = [] } = useCourses();
   const [showCreateCourseModal, setShowCreateCourseModal] = useState(false);
+  const [savingEntry, setSavingEntry] = useState(false);
   const [activeTab, setActiveTab] = useState<'edit' | 'add'>(targetEditId ? 'add' : 'edit');
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -237,7 +243,7 @@ export default function EditTimetableScreen() {
 
   const handleAddEntry = async (anchor?: PopoverAnchor | null) => {
     if (!isAddValid) {
-      Alert.alert('Missing Fields', 'Please fill in all required fields before saving the class.');
+      toast.fromAlert('Missing Fields', 'Please fill in all required fields before saving the class.');
       return;
     }
 
@@ -245,7 +251,7 @@ export default function EditTimetableScreen() {
     const newEnd = parseTimeToMinutes(endTime.trim());
 
     if (newStart !== -1 && newEnd !== -1 && newEnd <= newStart) {
-      Alert.alert('Invalid Time Range', 'Class end time must be after start time.');
+      toast.fromAlert('Invalid Time Range', 'Class end time must be after start time.');
       return;
     }
 
@@ -261,43 +267,92 @@ export default function EditTimetableScreen() {
     });
 
     const proceedWithSave = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      setSavingEntry(true);
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
 
-      if (!user) {
-        Alert.alert('Error', 'You must be logged in to edit the timetable.');
-        return;
-      }
-
-      const courseTitleFormatted = `${selCourse!.code}: ${selCourse!.title}`;
-      const courseColor = selCourse!.accent_color || '#2563eb';
-      const courseInstructor = selCourse!.instructor || 'Dept. Lecturer';
-
-      const eventPayload: any = {
-        day_of_week: selDay!.value,
-        start_time: startTime.trim(),
-        end_time: endTime.trim(),
-        venue: `${courseTitleFormatted} • ${venue.trim()} • ${courseInstructor}`,
-        class_type: selType! === 'Test' || selType! === 'Other' ? 'Lecture' : selType!,
-      };
-      if (selCourse!.id) {
-        eventPayload.course_id = selCourse!.id;
-      }
-
-      if (editingEntryId) {
-        const currentEditId = editingEntryId;
-        const { error } = await supabase
-          .from('timetable_events')
-          .update(eventPayload)
-          .eq('id', currentEditId);
-
-        if (error) {
-          console.error('Update Timetable Event Error:', error);
-          Alert.alert('Failed to Update Class', error.message);
+        if (!user) {
+          toast.fromAlert('Error', 'You must be logged in to edit the timetable.');
           return;
         }
 
-        const updatedEntry: Entry = {
-          id: currentEditId,
+        const courseTitleFormatted = `${selCourse!.code}: ${selCourse!.title}`;
+        const courseColor = selCourse!.accent_color || '#171717';
+        const courseInstructor = selCourse!.instructor || 'Dept. Lecturer';
+
+        const eventPayload: any = {
+          day_of_week: selDay!.value,
+          start_time: startTime.trim(),
+          end_time: endTime.trim(),
+          venue: `${courseTitleFormatted} • ${venue.trim()} • ${courseInstructor}`,
+          class_type: selType! === 'Test' || selType! === 'Other' ? 'Lecture' : selType!,
+        };
+        if (selCourse!.id) {
+          eventPayload.course_id = selCourse!.id;
+        }
+
+        if (editingEntryId) {
+          const currentEditId = editingEntryId;
+          const { error } = await supabase
+            .from('timetable_events')
+            .update(eventPayload)
+            .eq('id', currentEditId);
+
+          if (error) {
+            log.error('Update Timetable Event Error:', error);
+            toast.fromAlert('Failed to Update Class', error.message);
+            return;
+          }
+
+          const updatedEntry: Entry = {
+            id: currentEditId,
+            day: selDay!.value,
+            title: courseTitleFormatted,
+            time: `${startTime.trim()} → ${endTime.trim()}`,
+            startTime: startTime.trim(),
+            endTime: endTime.trim(),
+            courseId: selCourse!.id || undefined,
+            venue: venue.trim(),
+            instructor: courseInstructor,
+            color: courseColor,
+            type: selType!,
+          };
+
+          queryClient.setQueryData<Entry[]>(['timetable_events_edit'], (prev) =>
+            prev ? prev.map((item) => (item.id === currentEditId ? updatedEntry : item)) : [updatedEntry]
+          );
+          queryClient.invalidateQueries({ queryKey: ['timetable_events_edit'] });
+          queryClient.invalidateQueries({ queryKey: ['timetable'] });
+          queryClient.invalidateQueries({ queryKey: ['upcomingEvents'] });
+          safeStorage.removeItem('@lecta_timetable_cache').catch(() => {});
+
+          resetForm();
+          setActiveTab('edit');
+
+          setCompletionModal({
+            title: 'Class Updated',
+            subtitle: `${updatedEntry.title} has been updated.`,
+            navigateBack: Boolean(targetEditId),
+            anchor,
+          });
+          return;
+        }
+
+        eventPayload.created_by = user.id;
+
+        const { data, error } = await supabase
+          .from('timetable_events')
+          .insert(eventPayload)
+          .select();
+
+        if (error) {
+          log.error('Add Timetable Event Error:', error);
+          toast.fromAlert('Failed to Add Class', error.message);
+          return;
+        }
+
+        const newEntry: Entry = {
+          id: data && data[0] ? data[0].id : Date.now().toString(),
           day: selDay!.value,
           title: courseTitleFormatted,
           time: `${startTime.trim()} → ${endTime.trim()}`,
@@ -309,68 +364,24 @@ export default function EditTimetableScreen() {
           color: courseColor,
           type: selType!,
         };
+        queryClient.setQueryData<Entry[]>(['timetable_events_edit'], (prev) => [...(prev || []), newEntry]);
+        resetForm();
+        setActiveTab('edit');
 
-        queryClient.setQueryData<Entry[]>(['timetable_events_edit'], (prev) =>
-          prev ? prev.map((item) => (item.id === currentEditId ? updatedEntry : item)) : [updatedEntry]
-        );
+        // Refresh cache so the timetable updates immediately
         queryClient.invalidateQueries({ queryKey: ['timetable_events_edit'] });
         queryClient.invalidateQueries({ queryKey: ['timetable'] });
         queryClient.invalidateQueries({ queryKey: ['upcomingEvents'] });
         safeStorage.removeItem('@lecta_timetable_cache').catch(() => {});
 
-        resetForm();
-        setActiveTab('edit');
-
         setCompletionModal({
-          title: 'Class Updated',
-          subtitle: `${updatedEntry.title} has been updated.`,
-          navigateBack: Boolean(targetEditId),
+          title: 'Class Added',
+          subtitle: `${newEntry.title} has been added to ${selDay!.label}.`,
           anchor,
         });
-        return;
+      } finally {
+        setSavingEntry(false);
       }
-
-      eventPayload.created_by = user.id;
-
-      const { data, error } = await supabase
-        .from('timetable_events')
-        .insert(eventPayload)
-        .select();
-
-      if (error) {
-        console.error('Add Timetable Event Error:', error);
-        Alert.alert('Failed to Add Class', error.message);
-        return;
-      }
-
-      const newEntry: Entry = {
-        id: data && data[0] ? data[0].id : Date.now().toString(),
-        day: selDay!.value,
-        title: courseTitleFormatted,
-        time: `${startTime.trim()} → ${endTime.trim()}`,
-        startTime: startTime.trim(),
-        endTime: endTime.trim(),
-        courseId: selCourse!.id || undefined,
-        venue: venue.trim(),
-        instructor: courseInstructor,
-        color: courseColor,
-        type: selType!,
-      };
-      queryClient.setQueryData<Entry[]>(['timetable_events_edit'], (prev) => [...(prev || []), newEntry]);
-      resetForm();
-      setActiveTab('edit');
-
-      // Refresh cache so the timetable updates immediately
-      queryClient.invalidateQueries({ queryKey: ['timetable_events_edit'] });
-      queryClient.invalidateQueries({ queryKey: ['timetable'] });
-      queryClient.invalidateQueries({ queryKey: ['upcomingEvents'] });
-      safeStorage.removeItem('@lecta_timetable_cache').catch(() => {});
-
-      setCompletionModal({
-        title: 'Class Added',
-        subtitle: `${newEntry.title} has been added to ${selDay!.label}.`,
-        anchor,
-      });
     };
 
     if (conflictingEntry) {
@@ -426,13 +437,13 @@ export default function EditTimetableScreen() {
 
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: monoBorder }]}>
-        <TouchableOpacity
+        <HeaderButton accessibilityLabel="Go back"
           style={[styles.backBtn, { backgroundColor: colors.card, borderColor: monoBorder }]}
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
           <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
+        </HeaderButton>
 
         <View style={styles.headerCenter}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>Edit Timetable</Text>
@@ -441,7 +452,7 @@ export default function EditTimetableScreen() {
           </Text>
         </View>
 
-        <TouchableOpacity style={styles.saveBtn} onPress={(e) => handleSave(getAnchorFromEvent(e))} activeOpacity={0.8}>
+        <TouchableOpacity accessibilityRole="button" style={styles.saveBtn} onPress={(e) => handleSave(getAnchorFromEvent(e))} activeOpacity={0.8}>
           <Save size={15} color="#ffffff" />
           <Text style={styles.saveBtnText}>Save</Text>
         </TouchableOpacity>
@@ -449,24 +460,24 @@ export default function EditTimetableScreen() {
 
       {/* Tab Switch */}
       <View style={[styles.tabBar, { backgroundColor: colors.card, borderBottomColor: monoBorder }]}>
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[styles.tab, activeTab === 'edit' && [styles.tabActive, { borderBottomColor: monoBorder }]]}
           onPress={() => setActiveTab('edit')}
           activeOpacity={0.8}
         >
-          <Text style={[styles.tabText, activeTab === 'edit' && styles.tabTextActive]}>Current Schedule</Text>
+          <Text style={[styles.tabText, activeTab === 'edit' && [styles.tabTextActive, { color: colors.text }]]}>Current Schedule</Text>
         </TouchableOpacity>
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[styles.tab, activeTab === 'add' && [styles.tabActive, { borderBottomColor: monoBorder }]]}
           onPress={() => setActiveTab('add')}
           activeOpacity={0.8}
         >
           {editingEntryId ? (
-            <Edit3 size={14} color={activeTab === 'add' ? '#2563eb' : colors.textSecondary} />
+            <Edit3 size={14} color={activeTab === 'add' ? '#171717' : colors.textSecondary} />
           ) : (
-            <Plus size={14} color={activeTab === 'add' ? '#2563eb' : colors.textSecondary} />
+            <Plus size={14} color={activeTab === 'add' ? '#171717' : colors.textSecondary} />
           )}
-          <Text style={[styles.tabText, activeTab === 'add' && styles.tabTextActive]}>
+          <Text style={[styles.tabText, activeTab === 'add' && [styles.tabTextActive, { color: colors.text }]]}>
             {editingEntryId ? 'Edit Class' : 'Add Class'}
           </Text>
         </TouchableOpacity>
@@ -482,8 +493,8 @@ export default function EditTimetableScreen() {
                   <Text style={[styles.dayHeaderName, { color: colors.text }]}>{day.label}</Text>
                   <Text style={[styles.dayHeaderDate, { color: colors.textSecondary }]}>{day.monthName} {day.date}</Text>
                 </View>
-                <View style={[styles.classCountBadge, { backgroundColor: day.classes.length > 0 ? (isDarkMode ? '#1e3a8a' : '#eff6ff') : colors.card }]}>
-                  <Text style={[styles.classCountText, { color: day.classes.length > 0 ? '#2563eb' : colors.textMuted }]}>
+                <View style={[styles.classCountBadge, { backgroundColor: day.classes.length > 0 ? (isDarkMode ? '#171717' : '#f4f4f5') : colors.card }]}>
+                  <Text style={[styles.classCountText, { color: day.classes.length > 0 ? '#171717' : colors.textMuted }]}>
                     {day.classes.length} {day.classes.length === 1 ? 'class' : 'classes'}
                   </Text>
                 </View>
@@ -513,19 +524,19 @@ export default function EditTimetableScreen() {
                         <Text style={[styles.entryMetaText, { color: colors.textSecondary }]}>{cls.venue} · {cls.instructor}</Text>
                       </View>
                     </View>
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit"
                       style={styles.deleteBtn}
                       onPress={() => startEditingEntry(cls)}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                      <Edit3 size={17} color="#2563eb" />
+                      <Edit3 size={17} color={colors.primary} />
                     </TouchableOpacity>
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete"
                       style={styles.deleteBtn}
                       onPress={(e) => handleDelete(cls.id, getAnchorFromEvent(e))}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                      <Trash2 size={17} color="#ef4444" />
+                      <Trash2 size={17} color="#e0605a" />
                     </TouchableOpacity>
                   </View>
                 ))
@@ -545,7 +556,7 @@ export default function EditTimetableScreen() {
           >
             {/* Course */}
             <Text style={[styles.label, { color: colors.textSecondary }]}>Course <Text style={styles.required}>*</Text></Text>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.selectorBtn, { backgroundColor: colors.card, borderColor: monoBorder }]}
               onPress={() => { closeAllPickers(); setShowCoursePicker((v) => !v); }}
               activeOpacity={0.8}
@@ -566,7 +577,7 @@ export default function EditTimetableScreen() {
                   </View>
                 ) : (
                   dbCourses.map((c) => (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       key={c.id || c.code}
                       style={[styles.dropdownOption, selCourse?.id === c.id && styles.dropdownOptionActive, { borderBottomColor: colors.cardBorder }]}
                       onPress={() => { setSelCourse(c); setShowCoursePicker(false); }}
@@ -581,7 +592,7 @@ export default function EditTimetableScreen() {
                     </TouchableOpacity>
                   ))
                 )}
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={{
                     flexDirection: 'row',
                     alignItems: 'center',
@@ -597,15 +608,15 @@ export default function EditTimetableScreen() {
                     setShowCreateCourseModal(true);
                   }}
                 >
-                  <Plus size={16} color="#2563eb" />
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#2563eb' }}>+ Add New Course</Text>
+                  <Plus size={16} color={colors.primary} />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.primary }}>+ Add New Course</Text>
                 </TouchableOpacity>
               </View>
             )}
 
             {/* Day */}
             <Text style={[styles.label, { color: colors.textSecondary, marginTop: 18 }]}>Day <Text style={styles.required}>*</Text></Text>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.selectorBtn, { backgroundColor: colors.card, borderColor: monoBorder }]}
               onPress={() => { closeAllPickers(); setShowDayPicker((v) => !v); }}
               activeOpacity={0.8}
@@ -618,17 +629,17 @@ export default function EditTimetableScreen() {
             {showDayPicker && (
               <View style={[styles.dropdown, { backgroundColor: colors.card, borderColor: monoBorder }]}>
                 {dayOptions.map((d) => (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={d.value}
                     style={[styles.dropdownOption, selDay?.value === d.value && styles.dropdownOptionActive, { borderBottomColor: colors.cardBorder }]}
                     onPress={() => { setSelDay(d); setShowDayPicker(false); }}
                     activeOpacity={0.7}
                   >
-                    <Text style={[styles.dropdownOptionTitle, { color: selDay?.value === d.value ? '#2563eb' : colors.text, flex: 1 }]}>
+                    <Text style={[styles.dropdownOptionTitle, { color: selDay?.value === d.value ? '#171717' : colors.text, flex: 1 }]}>
                       {d.label}
                     </Text>
                     <Text style={[styles.dropdownOptionSub, { color: colors.textMuted }]}>{d.monthName} {d.date}</Text>
-                    {selDay?.value === d.value && <CheckCircle2 size={16} color="#2563eb" />}
+                    {selDay?.value === d.value && <CheckCircle2 size={16} color={colors.primary} />}
                   </TouchableOpacity>
                 ))}
               </View>
@@ -636,7 +647,7 @@ export default function EditTimetableScreen() {
 
             {/* Class Type */}
             <Text style={[styles.label, { color: colors.textSecondary, marginTop: 18 }]}>Class Type <Text style={styles.required}>*</Text></Text>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.selectorBtn, { backgroundColor: colors.card, borderColor: monoBorder }]}
               onPress={() => { closeAllPickers(); setShowTypePicker((v) => !v); }}
               activeOpacity={0.8}
@@ -650,7 +661,7 @@ export default function EditTimetableScreen() {
             {showTypePicker && (
               <View style={[styles.dropdown, { backgroundColor: colors.card, borderColor: monoBorder }]}>
                 {classTypeOptions.map((t) => (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={t}
                     style={[styles.dropdownOption, selType === t && styles.dropdownOptionActive, { borderBottomColor: colors.cardBorder }]}
                     onPress={() => { setSelType(t); setShowTypePicker(false); }}
@@ -707,9 +718,9 @@ export default function EditTimetableScreen() {
             {/* Live Preview Card */}
             {isAddValid && (
               <View style={[styles.previewCard, { backgroundColor: colors.card, borderColor: monoBorder }]}>
-                <Text style={[styles.previewLabel, { color: colors.textMuted }]}>PREVIEW</Text>
+                <Text style={[styles.previewLabel, { color: colors.textMuted }]}>Preview</Text>
                 <View style={styles.previewRow}>
-                  <View style={[styles.previewBar, { backgroundColor: selCourse!.accent_color || '#2563eb' }]} />
+                  <View style={[styles.previewBar, { backgroundColor: selCourse!.accent_color || '#171717' }]} />
                   <View style={{ flex: 1 }}>
                     <View style={styles.previewTitleRow}>
                       <Text style={[styles.previewTitle, { color: colors.text }]} numberOfLines={1}>{selCourse!.code}: {selCourse!.title}</Text>
@@ -723,7 +734,7 @@ export default function EditTimetableScreen() {
                     <Text style={[styles.previewMeta, { color: colors.textSecondary }]}>
                       {venue} · {selCourse!.instructor}
                     </Text>
-                    <Text style={[styles.previewMeta, { color: '#2563eb' }]}>
+                    <Text style={[styles.previewMeta, { color: colors.primary }]}>
                       {selDay!.label}, {selDay!.monthName} {selDay!.date}
                     </Text>
                   </View>
@@ -732,23 +743,32 @@ export default function EditTimetableScreen() {
             )}
 
             {/* Add / Update Button */}
-            <TouchableOpacity
-              style={[styles.addBtn, !isAddValid && styles.addBtnDisabled]}
+            <TouchableOpacity accessibilityRole="button"
+              style={[styles.addBtn, (!isAddValid || savingEntry) && styles.addBtnDisabled]}
               onPress={(e) => handleAddEntry(getAnchorFromEvent(e))}
               activeOpacity={0.85}
+              disabled={savingEntry}
             >
-              {editingEntryId ? (
+              {savingEntry ? (
+                <ArcSpinner size={18} color="#ffffff" />
+              ) : editingEntryId ? (
                 <Save size={18} color="#ffffff" />
               ) : (
                 <Plus size={18} color="#ffffff" />
               )}
               <Text style={styles.addBtnText}>
-                {editingEntryId ? 'Update Class' : 'Add to Timetable'}
+                {savingEntry
+                  ? editingEntryId
+                    ? 'Updating Class...'
+                    : 'Scheduling Class...'
+                  : editingEntryId
+                  ? 'Update Class'
+                  : 'Add to Timetable'}
               </Text>
             </TouchableOpacity>
 
             {editingEntryId && (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.cancelEditBtn}
                 onPress={() => {
                   resetForm();
@@ -790,7 +810,7 @@ export default function EditTimetableScreen() {
             key: 'remove',
             label: 'Remove Class',
             destructive: true,
-            icon: <Trash2 size={19} color="#ef4444" />,
+            icon: <Trash2 size={19} color="#e0605a" />,
             onPress: confirmDeleteEntry,
           },
           {
@@ -850,7 +870,7 @@ export default function EditTimetableScreen() {
                 {
                   key: 'done',
                   label: completionModal.navigateBack ? 'Done' : 'OK',
-                  icon: <CheckCircle2 size={19} color="#10b981" />,
+                  icon: <CheckCircle2 size={19} color="#3f9f86" />,
                   onPress: () => {
                     const shouldGoBack = completionModal.navigateBack;
                     setCompletionModal(null);
@@ -864,206 +884,3 @@ export default function EditTimetableScreen() {
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    gap: 10,
-  },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerCenter: { flex: 1 },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
-  headerSub: { fontSize: 12, fontWeight: '500', marginTop: 1 },
-  saveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#2563eb',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-  },
-  saveBtnText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
-
-  tabBar: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-  },
-  tab: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 14,
-  },
-  tabActive: {
-    borderBottomWidth: 2,
-    borderBottomColor: '#2563eb',
-  },
-  tabText: { fontSize: 14, fontWeight: '700', color: '#94a3b8' },
-  tabTextActive: { color: '#2563eb' },
-
-  editContent: { paddingHorizontal: 16, paddingTop: 8 },
-
-  dayHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-  },
-  dayHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dayHeaderName: { fontSize: 15, fontWeight: '800' },
-  dayHeaderDate: { fontSize: 13, fontWeight: '500' },
-  classCountBadge: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999 },
-  classCountText: { fontSize: 11, fontWeight: '700' },
-
-  emptyDayCard: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderStyle: 'dashed',
-    borderRadius: 14,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  emptyDayText: { fontSize: 13, fontWeight: '500' },
-
-  entryCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 16,
-    marginBottom: 10,
-    overflow: 'hidden',
-  },
-  entryColorBar: { width: 5, alignSelf: 'stretch' },
-  entryInfo: { flex: 1, padding: 14 },
-  entryTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
-  entryTitle: { flex: 1, fontSize: 14, fontWeight: '800' },
-  typeBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
-  typeBadgeText: { fontSize: 10, fontWeight: '800' },
-  entryMeta: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 },
-  entryMetaText: { fontSize: 12, fontWeight: '500' },
-  deleteBtn: { padding: 16 },
-
-  addContent: { paddingHorizontal: 16, paddingTop: 20 },
-
-  label: { fontSize: 12, fontWeight: '700', letterSpacing: 0.5, marginBottom: 8, textTransform: 'uppercase' },
-  required: { color: '#ef4444' },
-
-  selectorBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 8,
-  },
-  selectorText: { flex: 1, fontSize: 15, fontWeight: '500' },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-
-  dropdown: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 14,
-    marginTop: 6,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
-  },
-  dropdownOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    borderBottomWidth: 1,
-    gap: 10,
-  },
-  dropdownOptionActive: { backgroundColor: '#eff6ff' },
-  dropdownOptionTitle: { fontSize: 14, fontWeight: '600' },
-  dropdownOptionSub: { fontSize: 12, fontWeight: '500', marginTop: 1 },
-
-  timeRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  timeWrap: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-  },
-  timeInput: { flex: 1, fontSize: 14, fontWeight: '500', padding: 0 },
-  timeSep: { fontSize: 18, fontWeight: '700' },
-
-  inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  textInput: { flex: 1, fontSize: 15, fontWeight: '500', padding: 0 },
-
-  previewCard: {
-    borderWidth: 2,
-    borderRadius: 16,
-    padding: 16,
-    marginTop: 20,
-    marginBottom: 16,
-  },
-  previewLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1, marginBottom: 12 },
-  previewRow: { flexDirection: 'row', gap: 12 },
-  previewBar: { width: 4, borderRadius: 2, alignSelf: 'stretch' },
-  previewTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
-  previewTitle: { flex: 1, fontSize: 14, fontWeight: '800' },
-  previewMeta: { fontSize: 13, fontWeight: '500', marginTop: 3 },
-
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    marginTop: 15,
-    backgroundColor: '#2563eb',
-    borderRadius: 999,
-    paddingVertical: 17,
-    shadowColor: '#2563eb',
-    shadowOpacity: 0.35,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
-  },
-  addBtnDisabled: { backgroundColor: '#2563eb' },
-  addBtnText: { fontSize: 16, fontWeight: '800', color: '#ffffff' },
-  cancelEditBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    marginTop: 8,
-  },
-  cancelEditText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-});

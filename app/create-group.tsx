@@ -9,8 +9,9 @@ import {
   StatusBar,
   Switch,
   Alert,
-  ActivityIndicator,
+  Image,
 } from 'react-native';
+import { LogoSpinner } from '../components/common/LogoSpinner';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,14 +30,18 @@ import { useAuth } from '../context/AuthContext';
 import { useCourses } from '../lib/courses-data';
 import { supabase } from '../lib/supabase';
 import { searchContacts } from '../lib/contacts';
+import { DefaultPersonAvatar } from '../components/common/DefaultPersonAvatar';
+import { HeaderButton } from '../components/common/HeaderButton';
+import { toast } from '../lib/toast';
 
+import { PressableScale } from '../components/common/PressableScale';
 const colorOptions = [
-  { bg: '#ffedd5', text: '#c2410c', name: 'Orange' },
-  { bg: '#e0e7ff', text: '#4338ca', name: 'Indigo' },
-  { bg: '#dbeafe', text: '#1d4ed8', name: 'Blue' },
-  { bg: '#f3e8ff', text: '#6b21a8', name: 'Purple' },
-  { bg: '#dcfce7', text: '#15803d', name: 'Green' },
-  { bg: '#ffe4e6', text: '#be123c', name: 'Rose' },
+  { bg: '#f4f4f5', text: '#0a0a0a', name: 'Black' },
+  { bg: '#e5e5e5', text: '#262626', name: 'Charcoal' },
+  { bg: '#d4d4d4', text: '#404040', name: 'Graphite' },
+  { bg: '#f4f4f5', text: '#525252', name: 'Slate' },
+  { bg: '#e5e5e5', text: '#737373', name: 'Grey' },
+  { bg: '#f6f6f8', text: '#171717', name: 'Ink' },
 ];
 
 export default function CreateGroupScreen() {
@@ -80,7 +85,7 @@ export default function CreateGroupScreen() {
 
   const handleCreate = async () => {
     if (!groupName.trim()) {
-      Alert.alert('Group Name Required', 'Please enter a name for your group chat.');
+      toast.fromAlert('Group Name Required', 'Please enter a name for your group chat.');
       return;
     }
     if (!user?.id || creating) return;
@@ -120,7 +125,7 @@ export default function CreateGroupScreen() {
       queryClient.invalidateQueries({ queryKey: ['chats', user.id] });
       router.replace(`/chat-detail?id=${convData.id}`);
     } catch (err: any) {
-      Alert.alert('Error', err?.message || 'Could not create group chat. Please try again.');
+      toast.fromAlert('Error', err?.message || 'Could not create group chat. Please try again.');
     } finally {
       setCreating(false);
     }
@@ -138,27 +143,27 @@ export default function CreateGroupScreen() {
 
       {/* Header Bar */}
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
+        <HeaderButton accessibilityLabel="Go back"
           style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => router.back()}
           activeOpacity={0.7}
         >
           <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
+        </HeaderButton>
 
         <Text style={[styles.headerTitle, { color: colors.text }]}>New Group Chat</Text>
 
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={[
             styles.createBtn,
-            { backgroundColor: groupName.trim() ? '#2563eb' : colors.cardBorder },
+            { backgroundColor: groupName.trim() ? '#171717' : colors.cardBorder },
           ]}
           onPress={handleCreate}
           disabled={!groupName.trim() || creating}
           activeOpacity={0.8}
         >
           {creating ? (
-            <ActivityIndicator size="small" color="#ffffff" />
+            <LogoSpinner size="small" color="#ffffff" />
           ) : (
             <Text style={[styles.createBtnText, { color: groupName.trim() ? '#ffffff' : colors.textMuted }]}>
               Create
@@ -173,9 +178,7 @@ export default function CreateGroupScreen() {
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <View style={styles.avatarRow}>
               <View style={[styles.groupAvatar, { backgroundColor: selectedColor.bg }]}>
-                <Text style={[styles.groupAvatarText, { color: selectedColor.text }]}>
-                  {groupName.trim() ? getInitials(groupName) : 'GP'}
-                </Text>
+                <Users size={26} color={selectedColor.text} />
                 <View style={styles.cameraBadge}>
                   <Camera size={12} color="#ffffff" />
                 </View>
@@ -200,7 +203,7 @@ export default function CreateGroupScreen() {
             <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Theme Color</Text>
             <View style={styles.colorRow}>
               {colorOptions.map((c, i) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={i}
                   onPress={() => setSelectedColor(c)}
                   style={[
@@ -223,14 +226,14 @@ export default function CreateGroupScreen() {
               {courseTags.map((tag) => {
                 const active = selectedTag === tag;
                 return (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={tag}
                     onPress={() => setSelectedTag(tag)}
                     style={[
                       styles.tagPill,
                       {
-                        backgroundColor: active ? '#2563eb' : colors.inputBg,
-                        borderColor: active ? '#2563eb' : colors.cardBorder,
+                        backgroundColor: active ? '#171717' : colors.inputBg,
+                        borderColor: active ? '#171717' : colors.cardBorder,
                       },
                     ]}
                     activeOpacity={0.8}
@@ -250,7 +253,7 @@ export default function CreateGroupScreen() {
 
             <View style={styles.optionRow}>
               <View style={styles.optionLeft}>
-                <Shield size={18} color="#2563eb" style={{ marginRight: 10 }} />
+                <Shield size={18} color={colors.primary} style={{ marginRight: 10 }} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.optionTitle, { color: colors.text }]}>Announcements Only</Text>
                   <Text style={[styles.optionSub, { color: colors.textSecondary }]}>
@@ -261,7 +264,7 @@ export default function CreateGroupScreen() {
               <Switch
                 value={broadcastOnly}
                 onValueChange={setBroadcastOnly}
-                trackColor={{ false: colors.cardBorder, true: '#2563eb' }}
+                trackColor={{ false: colors.cardBorder, true: colors.blue }}
                 thumbColor="#ffffff"
               />
             </View>
@@ -270,7 +273,7 @@ export default function CreateGroupScreen() {
 
             <View style={styles.optionRow}>
               <View style={styles.optionLeft}>
-                <Pin size={18} color="#3b82f6" style={{ marginRight: 10 }} />
+                <Pin size={18} color={colors.primary} style={{ marginRight: 10 }} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.optionTitle, { color: colors.text }]}>Pin Group to Top</Text>
                   <Text style={[styles.optionSub, { color: colors.textSecondary }]}>
@@ -281,7 +284,7 @@ export default function CreateGroupScreen() {
               <Switch
                 value={pinGroup}
                 onValueChange={setPinGroup}
-                trackColor={{ false: colors.cardBorder, true: '#2563eb' }}
+                trackColor={{ false: colors.cardBorder, true: colors.blue }}
                 thumbColor="#ffffff"
               />
             </View>
@@ -310,7 +313,7 @@ export default function CreateGroupScreen() {
             {/* Contacts List */}
             {loadingContacts ? (
               <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color="#2563eb" />
+                <LogoSpinner size="small" color={colors.primary} />
               </View>
             ) : filteredContacts.length === 0 ? (
               <Text style={{ fontSize: 13, color: colors.textSecondary, textAlign: 'center', paddingVertical: 14 }}>
@@ -320,16 +323,21 @@ export default function CreateGroupScreen() {
               filteredContacts.map((contact, idx) => {
                 const isSelected = selectedMembers.includes(contact.id);
                 return (
-                  <TouchableOpacity
+                  <PressableScale accessibilityRole="button"
                     key={contact.id ? `${contact.id}-${idx}` : `contact-${idx}`}
                     style={[styles.contactRow, { borderBottomColor: colors.cardBorder }]}
                     onPress={() => toggleMember(contact.id)}
                     activeOpacity={0.7}
                   >
-                    <View style={[styles.contactAvatar, { backgroundColor: isDarkMode ? contact.textColor + '25' : contact.bgColor }]}>
-                      <Text style={[styles.contactAvatarText, { color: contact.textColor }]}>
-                        {contact.initials}
-                      </Text>
+                    <View style={{ marginRight: 12 }}>
+                      {contact.avatar_url ? (
+                        <Image
+                          source={{ uri: contact.avatar_url }}
+                          style={{ width: 42, height: 42, borderRadius: 21 }}
+                        />
+                      ) : (
+                        <DefaultPersonAvatar size={42} isDarkMode={isDarkMode} />
+                      )}
                     </View>
 
                     <View style={styles.contactInfo}>
@@ -343,14 +351,14 @@ export default function CreateGroupScreen() {
                       style={[
                         styles.checkbox,
                         {
-                          backgroundColor: isSelected ? '#2563eb' : 'transparent',
-                          borderColor: isSelected ? '#2563eb' : colors.cardBorder,
+                          backgroundColor: isSelected ? '#171717' : 'transparent',
+                          borderColor: isSelected ? '#171717' : colors.cardBorder,
                         },
                       ]}
                     >
                       {isSelected && <Check size={14} color="#ffffff" strokeWidth={3} />}
                     </View>
-                  </TouchableOpacity>
+                  </PressableScale>
                 );
               })
             )}
@@ -378,14 +386,14 @@ const styles = StyleSheet.create({
   iconBtn: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
   },
   headerTitle: {
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   createBtn: {
     paddingHorizontal: 16,
@@ -424,13 +432,13 @@ const styles = StyleSheet.create({
   },
   groupAvatarText: {
     fontSize: 22,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   cameraBadge: {
     position: 'absolute',
     bottom: 0,
     right: 0,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     width: 20,
     height: 20,
     borderRadius: 10,
@@ -447,7 +455,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#3b82f6',
+    borderBottomColor: '#171717',
   },
   charCount: {
     fontSize: 11,
@@ -457,7 +465,6 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 13,
     fontWeight: '700',
-    textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 10,
   },
@@ -522,9 +529,9 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
     gap: 8,
     marginBottom: 12,
@@ -550,7 +557,7 @@ const styles = StyleSheet.create({
   },
   contactAvatarText: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   contactInfo: {
     flex: 1,

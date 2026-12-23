@@ -12,18 +12,23 @@ import {
   KeyboardAvoidingView,
   Alert,
   Image,
-  ActivityIndicator,
 } from 'react-native';
+import { LogoSpinner } from '../components/common/LogoSpinner';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronLeft, Camera, User, Mail, Phone, BookOpen, GraduationCap, Save, Lock, CheckCircle2 } from 'lucide-react-native';
+import { Camera, User, Mail, Phone, GraduationCap, Save, Lock, CheckCircle2 } from 'lucide-react-native';
+import { Books3D as BookOpen } from '../components/common/Emoji3D';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as LegacyFS from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
+import { SettingsTopBar, SettingsTitle } from '../components/settings/SettingsUI';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../components/common/GlassActionModal';
+import { DefaultPersonAvatar } from '../components/common/DefaultPersonAvatar';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
 
 async function fetchEditProfileData(userId: string) {
   const { data, error } = await supabase
@@ -86,7 +91,7 @@ export default function EditProfileScreen() {
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Permission Required', 'Please allow access to your photo library to update your profile picture.');
+        toast.fromAlert('Permission Required', 'Please allow access to your photo library to update your profile picture.');
         return;
       }
 
@@ -153,8 +158,8 @@ export default function EditProfileScreen() {
         anchor,
       });
     } catch (err: any) {
-      console.error('Avatar upload error:', err);
-      Alert.alert('Upload Failed', err.message || 'Could not upload photo. Please check your storage connection.');
+      log.error('Avatar upload error:', err);
+      toast.fromAlert('Upload Failed', err.message || 'Could not upload photo. Please check your storage connection.');
     } finally {
       setUploadingAvatar(false);
     }
@@ -173,7 +178,7 @@ export default function EditProfileScreen() {
     setSaving(false);
 
     if (error) {
-      Alert.alert('Error', error.message);
+      toast.fromAlert('Error', error.message);
     } else {
       queryClient.invalidateQueries({ queryKey: ['profile', user.id] });
       setCompletionModal({
@@ -189,7 +194,7 @@ export default function EditProfileScreen() {
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <ActivityIndicator size="large" color="#2563eb" />
+          <LogoSpinner size="large" color={colors.primary} />
         </View>
       </SafeAreaView>
     );
@@ -199,37 +204,7 @@ export default function EditProfileScreen() {
     <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
       <StatusBar barStyle={colors.statusBar} />
 
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
-          style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
-
-        <View style={styles.headerCenter}>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>Edit Profile</Text>
-          <Text style={[styles.headerSub, { color: colors.textSecondary }]}>Manage your personal information</Text>
-        </View>
-
-        <TouchableOpacity
-          style={[styles.saveBtn, { backgroundColor: colors.primary }, saving && { opacity: 0.6 }]}
-          onPress={(e) => handleSave(getAnchorFromEvent(e))}
-          activeOpacity={0.8}
-          disabled={saving}
-        >
-          {saving ? (
-            <ActivityIndicator size="small" color={'#ffffff'} />
-          ) : (
-            <Save size={15} color={'#ffffff'} />
-          )}
-          <Text style={[styles.saveBtnText, { color: '#ffffff' }]}>
-            {saving ? 'Saving...' : 'Save'}
-          </Text>
-        </TouchableOpacity>
-      </View>
+      <SettingsTopBar actionLabel="Save" actionLoading={saving} onAction={(e) => handleSave(getAnchorFromEvent(e))} />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
@@ -238,6 +213,7 @@ export default function EditProfileScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
+          <SettingsTitle title="Personal information" subtitle="Update how classmates see you" />
 
           {/* Avatar Section */}
           <View style={styles.avatarSection}>
@@ -245,18 +221,16 @@ export default function EditProfileScreen() {
               {avatarUrl ? (
                 <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
               ) : (
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{getInitials(fullName)}</Text>
-                </View>
+                <DefaultPersonAvatar size={84} isDarkMode={isDarkMode} />
               )}
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.cameraBtn}
                 activeOpacity={0.8}
                 onPress={(e) => handlePickImage(getAnchorFromEvent(e))}
                 disabled={uploadingAvatar}
               >
                 {uploadingAvatar
-                  ? <ActivityIndicator size="small" color="#fff" />
+                  ? <LogoSpinner size="small" color="#fff" />
                   : <Camera size={16} color="#ffffff" />
                 }
               </TouchableOpacity>
@@ -271,7 +245,7 @@ export default function EditProfileScreen() {
             <Text style={[styles.label, { color: colors.textSecondary }]}>Full Name</Text>
             <Text style={[styles.lockTagText, { color: colors.textMuted }]}>Portal Managed</Text>
           </View>
-          <View style={[styles.inputRow, styles.disabledInputRow, { backgroundColor: isDarkMode ? '#141414' : '#f1f5f9', borderColor: colors.cardBorder }]}>
+          <View style={[styles.inputRow, styles.disabledInputRow, { backgroundColor: isDarkMode ? '#141414' : '#f4f4f7', borderColor: colors.cardBorder }]}>
             <User size={18} color={colors.textMuted} />
             <TextInput style={[styles.input, { color: colors.textMuted }]} value={fullName} editable={false} />
             <Lock size={15} color={colors.textMuted} />
@@ -282,7 +256,7 @@ export default function EditProfileScreen() {
             <Text style={[styles.label, { color: colors.textSecondary }]}>Institutional Email</Text>
             <Text style={[styles.lockTagText, { color: colors.textMuted }]}>Portal Managed</Text>
           </View>
-          <View style={[styles.inputRow, styles.disabledInputRow, { backgroundColor: isDarkMode ? '#141414' : '#f1f5f9', borderColor: colors.cardBorder }]}>
+          <View style={[styles.inputRow, styles.disabledInputRow, { backgroundColor: isDarkMode ? '#141414' : '#f4f4f7', borderColor: colors.cardBorder }]}>
             <Mail size={18} color={colors.textMuted} />
             <TextInput style={[styles.input, { color: colors.textMuted }]} value={email} editable={false} />
             <Lock size={15} color={colors.textMuted} />
@@ -293,7 +267,7 @@ export default function EditProfileScreen() {
             <Text style={[styles.label, { color: colors.textSecondary }]}>Department</Text>
             <Text style={[styles.lockTagText, { color: colors.textMuted }]}>Portal Managed</Text>
           </View>
-          <View style={[styles.inputRow, styles.disabledInputRow, { backgroundColor: isDarkMode ? '#141414' : '#f1f5f9', borderColor: colors.cardBorder }]}>
+          <View style={[styles.inputRow, styles.disabledInputRow, { backgroundColor: isDarkMode ? '#141414' : '#f4f4f7', borderColor: colors.cardBorder }]}>
             <BookOpen size={18} color={colors.textMuted} />
             <TextInput style={[styles.input, { color: colors.textMuted }]} value={department} editable={false} />
             <Lock size={15} color={colors.textMuted} />
@@ -341,7 +315,7 @@ export default function EditProfileScreen() {
           </View>
 
           {/* Save Button */}
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[
               styles.saveBottomBtn,
               { backgroundColor: colors.primary, shadowColor: colors.primary },
@@ -352,11 +326,11 @@ export default function EditProfileScreen() {
             disabled={saving}
           >
             {saving ? (
-              <ActivityIndicator size="small" color={'#ffffff'} />
+              <LogoSpinner size="small" color={colors.onPrimary} />
             ) : (
-              <Save size={18} color={'#ffffff'} />
+              <Save size={18} color={colors.onPrimary} />
             )}
-            <Text style={[styles.saveBottomText, { color: '#ffffff' }]}>
+            <Text style={[styles.saveBottomText, { color: colors.onPrimary }]}>
               {saving ? 'Saving...' : 'Save Changes'}
             </Text>
           </TouchableOpacity>
@@ -381,7 +355,7 @@ export default function EditProfileScreen() {
                 {
                   key: 'done',
                   label: completionModal.navigateBack ? 'Done' : 'OK',
-                  icon: <CheckCircle2 size={19} color="#10b981" />,
+                  icon: <CheckCircle2 size={19} color={colors.success} />,
                   onPress: () => {
                     const shouldGoBack = completionModal.navigateBack;
                     setCompletionModal(null);
@@ -410,20 +384,20 @@ const styles = StyleSheet.create({
   backBtn: {
     width: 38,
     height: 38,
-    borderRadius: 11,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCenter: { flex: 1 },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
+  headerTitle: { fontSize: 17, fontWeight: '600' },
   headerSub: { fontSize: 12, fontWeight: '500', marginTop: 1 },
 
   saveBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 999,
@@ -432,7 +406,7 @@ const styles = StyleSheet.create({
   },
   saveBtnText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
 
-  content: { paddingHorizontal: 20, paddingTop: 20 },
+  content: { paddingHorizontal: 24, paddingTop: 4 },
 
   avatarSection: { alignItems: 'center', marginBottom: 24 },
   avatarWrap: { position: 'relative' },
@@ -440,7 +414,7 @@ const styles = StyleSheet.create({
     width: 84,
     height: 84,
     borderRadius: 42,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -449,7 +423,7 @@ const styles = StyleSheet.create({
     height: 84,
     borderRadius: 42,
   },
-  avatarText: { fontSize: 30, fontWeight: '800', color: '#ffffff' },
+  avatarText: { fontSize: 30, fontWeight: '600', color: '#ffffff' },
   cameraBtn: {
     position: 'absolute',
     bottom: 0,
@@ -457,7 +431,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
@@ -467,7 +441,7 @@ const styles = StyleSheet.create({
 
   label: { fontSize: 12, fontWeight: '700', letterSpacing: 0.5, marginBottom: 6, textTransform: 'uppercase' },
   fieldLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  lockTagText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 6 },
+  lockTagText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5, marginBottom: 6 },
   disabledInputRow: { opacity: 0.8 },
 
   inputRow: {
@@ -489,16 +463,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     borderRadius: 999,
     paddingVertical: 17,
     marginTop: 28,
-    shadowColor: '#2563eb',
+    shadowColor: '#171717',
     shadowOpacity: 0.35,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  saveBottomText: { fontSize: 16, fontWeight: '800', color: '#ffffff' },
+  saveBottomText: { fontSize: 16, fontWeight: '600', color: '#ffffff' },
 });
 

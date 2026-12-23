@@ -1,9 +1,9 @@
 import React from 'react';
+import { PopModal, PopCard } from '../common/PopModal';
 import {
   View,
   Text,
   TouchableOpacity,
-  Modal,
   FlatList,
   StyleSheet,
 } from 'react-native';
@@ -11,6 +11,7 @@ import { Plus, MessageSquare, Trash2, X } from 'lucide-react-native';
 import { ChatSession } from '../../types/ai';
 import { PopoverAnchor, getAnchorFromEvent } from '../common/GlassActionModal';
 
+import { PressableScale } from '../common/PressableScale';
 interface AiHistoryModalProps {
   visible: boolean;
   onClose: () => void;
@@ -50,19 +51,17 @@ export function AiHistoryModal({
   isDarkMode,
 }: AiHistoryModalProps) {
   return (
-    <Modal
+    <PopModal
       visible={visible}
-      transparent
-      animationType="fade"
       onRequestClose={onClose}
     >
       <View style={styles.modalOverlay}>
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           style={StyleSheet.absoluteFill}
           activeOpacity={1}
           onPress={onClose}
         />
-        <View
+        <PopCard
           style={[
             styles.sheet,
             { backgroundColor: colors.card, borderColor: colors.cardBorder },
@@ -71,12 +70,12 @@ export function AiHistoryModal({
           <View style={styles.sheetHandle} />
           <View style={styles.header}>
             <Text style={[styles.title, { color: colors.text }]}>Study Conversations</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <X size={20} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
 
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={styles.newChatBtn}
             onPress={onStartNewChat}
             activeOpacity={0.8}
@@ -92,15 +91,15 @@ export function AiHistoryModal({
             renderItem={({ item }) => {
               const isActive = item.id === currentSessionId;
               return (
-                <TouchableOpacity
+                <PressableScale accessibilityRole="button"
                   style={[
                     styles.sessionItem,
                     {
                       backgroundColor: isActive
-                        ? '#eff6ff'
+                        ? '#f4f4f5'
                         : isDarkMode
                         ? '#171717'
-                        : '#f8fafc',
+                        : '#f6f6f8',
                       borderColor: isActive ? colors.primary : colors.cardBorder,
                     },
                   ]}
@@ -130,20 +129,20 @@ export function AiHistoryModal({
                     </Text>
                   </View>
 
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete"
                     style={styles.deleteBtn}
                     onPress={(e) => onDeleteSession(item.id, getAnchorFromEvent(e))}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   >
-                    <Trash2 size={16} color="#ef4444" />
+                    <Trash2 size={16} color="#e0605a" />
                   </TouchableOpacity>
-                </TouchableOpacity>
+                </PressableScale>
               );
             }}
           />
-        </View>
+        </PopCard>
       </View>
-    </Modal>
+    </PopModal>
   );
 }
 
@@ -165,7 +164,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#cbd5e1',
+    backgroundColor: '#d4d4dc',
     alignSelf: 'center',
     marginBottom: 14,
   },
@@ -177,16 +176,16 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   newChatBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#171717',
     paddingVertical: 12,
-    borderRadius: 14,
+    borderRadius: 999,
     marginBottom: 14,
   },
   newChatBtnText: {

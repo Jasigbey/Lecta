@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Arched alcove (a cosy nook) -->
+  <path d="M290 790 V470 A222 222 0 0 1 734 470 V790 H614 V470 A102 102 0 0 0 410 470 V790 Z" fill="#ffffff"/>
+  <!-- Blue light inside the nook -->
+  <circle cx="512" cy="640" r="56" fill="#2563eb"/>
+</svg>

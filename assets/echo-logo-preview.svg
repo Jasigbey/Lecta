@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Source dot -->
+  <circle cx="330" cy="512" r="64" fill="#2563eb"/>
+  <!-- Echo arcs -->
+  <g fill="none" stroke="#ffffff" stroke-width="52" stroke-linecap="round">
+    <path d="M450 412 A150 150 0 0 1 450 612"/>
+    <path d="M550 332 A270 270 0 0 1 550 692" opacity="0.75"/>
+    <path d="M650 252 A390 390 0 0 1 650 772" opacity="0.5"/>
+  </g>
+</svg>

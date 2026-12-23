@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Four petals -->
+  <g fill="#ffffff">
+    <circle cx="512" cy="360" r="130"/>
+    <circle cx="512" cy="664" r="130"/>
+    <circle cx="360" cy="512" r="130"/>
+    <circle cx="664" cy="512" r="130"/>
+  </g>
+  <!-- Blue centre -->
+  <circle cx="512" cy="512" r="82" fill="#2563eb"/>
+</svg>

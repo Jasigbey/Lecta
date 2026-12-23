@@ -1,20 +1,22 @@
 import React, { useState } from 'react';
+import { PopModal, PopCard } from '../common/PopModal';
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
-  Modal,
   StyleSheet,
-  ActivityIndicator,
   Alert,
   ScrollView,
 } from 'react-native';
+import { LogoSpinner } from '../common/LogoSpinner';
 import { X, Check, CheckCircle2 } from 'lucide-react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTheme } from '../../context/ThemeContext';
 import { createCourseInDatabase, Course, DYNAMIC_PALETTE } from '../../lib/courses-data';
 import { GlassActionModal, PopoverAnchor, getAnchorFromEvent } from '../common/GlassActionModal';
+import { log } from '../../lib/logger';
+import { toast } from '../../lib/toast';
 
 interface CreateCourseModalProps {
   visible: boolean;
@@ -38,7 +40,7 @@ export function CreateCourseModal({ visible, onClose, onCourseCreated }: CreateC
 
   const handleSave = async (anchor?: PopoverAnchor | null) => {
     if (!code.trim() || !title.trim()) {
-      Alert.alert('Required Fields', 'Please enter both the course code and title.');
+      toast.fromAlert('Required Fields', 'Please enter both the course code and title.');
       return;
     }
 
@@ -64,8 +66,8 @@ export function CreateCourseModal({ visible, onClose, onCourseCreated }: CreateC
         anchor,
       });
     } catch (err: any) {
-      console.error('Error creating course:', err);
-      Alert.alert('Error Creating Course', err?.message || 'Could not save course.');
+      log.error('Error creating course:', err);
+      toast.fromAlert('Error Creating Course', err?.message || 'Could not save course.');
     } finally {
       setSaving(false);
     }
@@ -73,9 +75,9 @@ export function CreateCourseModal({ visible, onClose, onCourseCreated }: CreateC
 
   return (
     <>
-    <Modal visible={visible && !courseAddedModal} transparent animationType="slide" onRequestClose={onClose}>
+    <PopModal visible={visible && !courseAddedModal} onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
-        <View style={[styles.modalContent, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <PopCard style={[styles.modalContent, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.modalHeader}>
             <View>
               <Text style={[styles.modalTitle, { color: colors.text }]}>Add New Course</Text>
@@ -83,7 +85,7 @@ export function CreateCourseModal({ visible, onClose, onCourseCreated }: CreateC
                 Dynamically adds to your department's course list
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <X size={22} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
@@ -131,7 +133,7 @@ export function CreateCourseModal({ visible, onClose, onCourseCreated }: CreateC
               {DYNAMIC_PALETTE.map((palette, index) => {
                 const isSelected = selectedColor.color === palette.color;
                 return (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={index}
                     style={[styles.colorChip, { backgroundColor: palette.color }]}
                     onPress={() => setSelectedColor(palette)}
@@ -145,29 +147,29 @@ export function CreateCourseModal({ visible, onClose, onCourseCreated }: CreateC
           </ScrollView>
 
           <View style={styles.modalActions}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]}
               onPress={onClose}
             >
               <Text style={[styles.cancelBtnText, { color: colors.text }]}>Cancel</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.saveBtn, { backgroundColor: colors.primary }, saving && { opacity: 0.6 }]}
               onPress={(e) => handleSave(getAnchorFromEvent(e))}
               disabled={saving}
               activeOpacity={0.85}
             >
               {saving ? (
-                <ActivityIndicator size="small" color="#ffffff" />
+                <LogoSpinner size="small" color={colors.onPrimary} />
               ) : (
-                <Text style={styles.saveBtnText}>Save Course</Text>
+                <Text style={[styles.saveBtnText, { color: colors.onPrimary }]}>Save Course</Text>
               )}
             </TouchableOpacity>
           </View>
-        </View>
+        </PopCard>
       </View>
-    </Modal>
+    </PopModal>
 
     <GlassActionModal
       visible={!!courseAddedModal}
@@ -184,7 +186,7 @@ export function CreateCourseModal({ visible, onClose, onCourseCreated }: CreateC
               {
                 key: 'done',
                 label: 'Done',
-                icon: <CheckCircle2 size={19} color="#10b981" />,
+                icon: <CheckCircle2 size={19} color={colors.success} />,
                 onPress: () => {
                   setCourseAddedModal(null);
                   onClose();
@@ -211,7 +213,7 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     padding: 20,
     borderWidth: 1,
-    shadowColor: '#0f172a',
+    shadowColor: '#111114',
     shadowOpacity: 0.15,
     shadowRadius: 16,
     elevation: 8,
@@ -224,7 +226,7 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   inputLabel: {
     fontSize: 12,
@@ -261,7 +263,7 @@ const styles = StyleSheet.create({
   cancelBtn: {
     flex: 1,
     paddingVertical: 12,
-    borderRadius: 14,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -272,13 +274,13 @@ const styles = StyleSheet.create({
   saveBtn: {
     flex: 1.5,
     paddingVertical: 12,
-    borderRadius: 14,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
   saveBtnText: {
     color: '#ffffff',
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '600',
   },
 });

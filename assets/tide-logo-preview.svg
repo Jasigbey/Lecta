@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Waves -->
+  <path d="M200 480 C300 380 400 380 512 480 C624 580 724 580 824 480" stroke="#ffffff" stroke-width="68" stroke-linecap="round" fill="none"/>
+  <path d="M200 680 C300 580 400 580 512 680 C624 780 724 780 824 680" stroke="#2563eb" stroke-width="68" stroke-linecap="round" fill="none"/>
+</svg>

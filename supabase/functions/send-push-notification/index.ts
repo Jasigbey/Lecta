@@ -31,6 +31,14 @@ serve(async (req) => {
     const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 
+    if (!serviceRoleKey) {
+      // Fail closed: never fall back to the anon key for a privileged broadcast.
+      return new Response(JSON.stringify({ error: 'Server configuration error' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     const callerClient = createClient(supabaseUrl, anonKey, {
       global: { headers: { Authorization: authHeader } },
     });
@@ -43,31 +51,57 @@ serve(async (req) => {
       });
     }
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey || anonKey);
+    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
 
     const { data: senderProfile } = await adminClient
       .from('profiles')
-      .select('role, department, year_level')
+      .select('role, is_verified, department, year_level')
       .eq('id', user.id)
       .maybeSingle();
 
-    if (!senderProfile || (senderProfile.role !== 'rep' && senderProfile.role !== 'lecturer')) {
-      return new Response(JSON.stringify({ error: 'Forbidden: Only reps or lecturers can broadcast push alerts' }), {
+    if (
+      !senderProfile ||
+      (senderProfile.role !== 'rep' && senderProfile.role !== 'lecturer') ||
+      senderProfile.is_verified !== true
+    ) {
+      return new Response(JSON.stringify({ error: 'Forbidden: Only verified reps or lecturers can broadcast push alerts' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // A broadcast must always be scoped to the sender's cohort; never to every user.
+    if (!senderProfile.department) {
+      return new Response(JSON.stringify({ error: 'Forbidden: join a class before broadcasting' }), {
         status: 403,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
     const { title, body, data } = await req.json();
-    if (!title || !body) {
+    if (typeof title !== 'string' || typeof body !== 'string' || !title.trim() || !body.trim()) {
       return new Response(JSON.stringify({ error: 'title and body are required' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
+    // Only allow a small, flat payload of primitive values (used for in-app deep links).
+    const safeData: Record<string, string | number | boolean> = {};
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      for (const [k, v] of Object.entries(data).slice(0, 10)) {
+        if (typeof v === 'string') safeData[k.slice(0, 40)] = v.slice(0, 200);
+        else if (typeof v === 'number' || typeof v === 'boolean') safeData[k.slice(0, 40)] = v;
+      }
+    }
+
     let offset = 0;
     let totalSent = 0;
+    // One device token can sit on several profiles (e.g. two accounts used on the
+    // same phone). Send each token at most once per broadcast.
+    const seenTokens = new Set<string>();
 
     while (true) {
       let query = adminClient
@@ -75,10 +109,12 @@ serve(async (req) => {
         .select('push_token')
         .neq('id', user.id)
         .not('push_token', 'is', null)
+        .eq('department', senderProfile.department)
+        .order('id', { ascending: true })
         .range(offset, offset + PAGE_SIZE - 1);
 
-      if (senderProfile.department) {
-        query = query.eq('department', senderProfile.department);
+      if (senderProfile.year_level) {
+        query = query.eq('year_level', senderProfile.year_level);
       }
 
       const { data: rows, error: tokensError } = await query;
@@ -86,15 +122,20 @@ serve(async (req) => {
 
       const tokens = rows
         .map((r: any) => r.push_token)
-        .filter((t: any): t is string => typeof t === 'string' && t.startsWith('ExponentPushToken'));
+        .filter((t: any): t is string => typeof t === 'string' && t.startsWith('ExponentPushToken'))
+        .filter((t: string) => {
+          if (seenTokens.has(t)) return false;
+          seenTokens.add(t);
+          return true;
+        });
 
       for (let i = 0; i < tokens.length; i += BATCH_SIZE) {
         const chunk = tokens.slice(i, i + BATCH_SIZE).map((to) => ({
           to,
           sound: 'default',
-          title: String(title).slice(0, 120),
-          body: String(body).slice(0, 240),
-          data: data || {},
+          title: title.trim().slice(0, 120),
+          body: body.trim().slice(0, 240),
+          data: safeData,
         }));
 
         await fetch(EXPO_PUSH_URL, {

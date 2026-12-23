@@ -8,10 +8,10 @@ import {
   ScrollView,
   StyleSheet,
   StatusBar,
-  ActivityIndicator,
   Alert,
   Image,
 } from 'react-native';
+import { LogoSpinner } from '../components/common/LogoSpinner';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import {
@@ -30,7 +30,13 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { safeStorage } from '../lib/storage';
 import { searchContacts, ContactItem } from '../lib/contacts';
+import { DefaultPersonAvatar } from '../components/common/DefaultPersonAvatar';
+import { HeaderButton } from '../components/common/HeaderButton';
+import { safeJsonParse } from '../lib/safe-json';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
 
+import { PressableScale } from '../components/common/PressableScale';
 const categoryTabs = ['All', 'Student', 'Rep', 'Lecturer'];
 
 export default function NewChatScreen() {
@@ -67,7 +73,7 @@ export default function NewChatScreen() {
     try {
       const myPrivacyStr = await safeStorage.getItem(`@lecta_privacy_settings_${user.id}`);
       if (myPrivacyStr) {
-        const myPrivacy = JSON.parse(myPrivacyStr);
+        const myPrivacy = safeJsonParse<any>(myPrivacyStr, {});
         if (myPrivacy.allowDms === false && (contact as any).rawRole !== 'rep' && (contact as any).rawRole !== 'lecturer') {
           Alert.alert(
             'Direct Messaging Disabled',
@@ -81,7 +87,7 @@ export default function NewChatScreen() {
         }
       }
     } catch (privErr) {
-      console.warn('Privacy check warning:', privErr);
+      log.warn('Privacy check warning:', privErr);
     }
 
     setCreating(true);
@@ -116,8 +122,8 @@ export default function NewChatScreen() {
       queryClient.invalidateQueries({ queryKey: ['chats', user.id] });
       router.replace(`/chat-detail?id=${conversationId}`);
     } catch (err: any) {
-      console.error('Error creating chat:', err);
-      Alert.alert('Error', `Could not create conversation: ${err?.message || JSON.stringify(err)}`);
+      log.error('Error creating chat:', err);
+      toast.fromAlert('Error', `Could not create conversation: ${err?.message || JSON.stringify(err)}`);
       setCreating(false);
     }
   };
@@ -128,14 +134,14 @@ export default function NewChatScreen() {
 
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
-        <TouchableOpacity
+        <HeaderButton accessibilityLabel="Go back"
           style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => router.back()}
           activeOpacity={0.7}
           disabled={creating}
         >
           <ChevronLeft size={22} color={colors.text} />
-        </TouchableOpacity>
+        </HeaderButton>
         <Text style={[styles.headerTitle, { color: colors.text }]}>New Chat</Text>
         <View style={{ width: 40 }} />
       </View>
@@ -161,16 +167,16 @@ export default function NewChatScreen() {
           {categoryTabs.map((tab) => {
             const isSelected = activeTab === tab;
             return (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={tab}
                 onPress={() => setActiveTab(tab)}
                 style={[
                   styles.filterPill,
-                  { backgroundColor: isSelected ? '#2563eb' : colors.card },
+                  { backgroundColor: isSelected ? colors.primary : colors.card },
                 ]}
                 activeOpacity={0.8}
               >
-                <Text style={[styles.filterPillText, { color: isSelected ? '#ffffff' : colors.textSecondary }]}>
+                <Text style={[styles.filterPillText, { color: isSelected ? colors.onPrimary : colors.textSecondary }]}>
                   {tab}
                 </Text>
               </TouchableOpacity>
@@ -188,12 +194,12 @@ export default function NewChatScreen() {
       >
         {creating && (
           <View style={{ padding: 20, alignItems: 'center' }}>
-            <ActivityIndicator size="small" color="#2563eb" />
+            <LogoSpinner size="small" color={colors.primary} />
             <Text style={{ marginTop: 8, color: colors.textSecondary }}>Starting conversation...</Text>
           </View>
         )}
 
-        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Contacts on Lecta</Text>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Contacts on Echo</Text>
         
         {filteredContacts.length === 0 ? (
           <View style={{ padding: 20, alignItems: 'center' }}>
@@ -204,7 +210,7 @@ export default function NewChatScreen() {
             {filteredContacts.map((contact: any, index: number) => {
               const isLast = index === filteredContacts.length - 1;
               return (
-                <TouchableOpacity
+                <PressableScale accessibilityRole="button"
                   key={contact.id ? `${contact.id}-${index}` : `contact-${index}`}
                   style={[
                     styles.contactRow,
@@ -217,9 +223,7 @@ export default function NewChatScreen() {
                   {contact.avatar_url ? (
                     <Image source={{ uri: contact.avatar_url }} style={styles.avatarImage} />
                   ) : (
-                    <View style={[styles.avatar, { backgroundColor: contact.bgColor }]}>
-                      <Text style={[styles.avatarText, { color: contact.textColor }]}>{contact.initials}</Text>
-                    </View>
+                    <DefaultPersonAvatar size={44} isDarkMode={isDarkMode} />
                   )}
 
                   <View style={styles.contactContent}>
@@ -227,7 +231,7 @@ export default function NewChatScreen() {
                       <Text style={[styles.contactName, { color: colors.text }]} numberOfLines={1}>
                         {contact.name}
                       </Text>
-                      {contact.isVerified && <BadgeCheck size={14} color="#2563eb" style={{ marginLeft: 4 }} />}
+                      {contact.isVerified && <BadgeCheck size={14} color={colors.primary} style={{ marginLeft: 4 }} />}
                     </View>
                     <Text style={[styles.contactRole, { color: colors.textSecondary }]} numberOfLines={1}>
                       {contact.role} • {contact.dept}
@@ -236,7 +240,7 @@ export default function NewChatScreen() {
                   </View>
 
                   <ChevronRight size={18} color={colors.textMuted} />
-                </TouchableOpacity>
+                </PressableScale>
               );
             })}
           </View>
@@ -259,20 +263,20 @@ const styles = StyleSheet.create({
   backBtn: {
     width: 38,
     height: 38,
-    borderRadius: 11,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
+  headerTitle: { fontSize: 17, fontWeight: '600' },
 
   searchRow: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingVertical: 10,
     gap: 8,
   },
@@ -293,8 +297,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
+    letterSpacing: 0.2,
     paddingHorizontal: 20,
     marginTop: 8,
     marginBottom: 8,
@@ -302,7 +305,7 @@ const styles = StyleSheet.create({
 
   contactCardContainer: {
     marginHorizontal: 16,
-    borderRadius: 16,
+    borderRadius: 24,
     borderWidth: 1,
     overflow: 'hidden',
   },

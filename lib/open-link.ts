@@ -1,5 +1,7 @@
 import { Platform, Linking, Alert } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
+import { log } from '../lib/logger';
+import { toast } from '../lib/toast';
 
 /**
  * Robustly opens any web or app link.
@@ -32,14 +34,14 @@ export async function openLink(rawUrl: string): Promise<boolean> {
       try {
         await WebBrowser.openBrowserAsync(url, {
           presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
-          controlsColor: '#2563eb',
+          controlsColor: '#171717',
           toolbarColor: '#ffffff',
           enableBarCollapsing: true,
           showTitle: true,
         });
         return true;
       } catch (wbErr) {
-        console.warn('WebBrowser open error, falling back to Linking:', wbErr);
+        log.warn('WebBrowser open error, falling back to Linking:', wbErr);
       }
     }
 
@@ -53,12 +55,12 @@ export async function openLink(rawUrl: string): Promise<boolean> {
       await Linking.openURL(url);
       return true;
     } else {
-      Alert.alert('Cannot Open Link', `No compatible app found to open this link: ${url}`);
+      toast.fromAlert('Cannot Open Link', `No compatible app found to open this link: ${url}`);
       return false;
     }
   } catch (err: any) {
-    console.error('Error opening link:', err);
-    Alert.alert('Error', `Could not open link: ${url}`);
+    log.error('Error opening link:', err);
+    toast.fromAlert('Error', `Could not open link: ${url}`);
     return false;
   }
 }

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <rect width="1024" height="1024" rx="230" fill="#0a0a0a"/>
+  <!-- Bold H -->
+  <path d="M300 250 H420 V450 H604 V250 H724 V774 H604 V570 H420 V774 H300 Z" fill="#ffffff"/>
+  <!-- Blue dot: the spark in the hive -->
+  <circle cx="512" cy="510" r="38" fill="#2563eb"/>
+</svg>
